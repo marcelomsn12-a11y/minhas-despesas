@@ -207,6 +207,10 @@ tbody tr:hover{background:var(--surface-2)}
   .nav a{font-size:9.5px;padding:6px 1px}
   .proj td:first-child,.proj th:first-child{min-width:130px;max-width:150px}
 }
+.meitab td,.meitab th{padding:7px 6px;font-size:12.5px}
+.meibar-lbl{display:flex;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
+.meigrid{grid-template-columns:3fr 2fr}
+@media (max-width:900px){.meitab .mx{display:none}.meilist .mx{display:none}.meigrid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -257,7 +261,7 @@ const CATFIX={'saque':'Saque','beleza':'Beleza','lazer':'Lazer','anuidade':'Anui
 const normCat=c=>{c=String(c??'').replace(/\s+/g,' ').trim();return CATFIX[c.toLowerCase()]??c;};
 
 /* ---------- estado ---------- */
-let sb=null, USER=null, rows=[], budgets={}, lims={}, ccfg={}, limOk=true, proj=[], projOk=true, loaded=false;
+let sb=null, USER=null, rows=[], budgets={}, lims={}, ccfg={}, limOk=true, proj=[], projOk=true, mei=[], meiCfg={ini:null,al:80,lim:{}}, meiOk=true, loaded=false;
 const cats=()=>uniq(rows.map(r=>r.cat)).sort((a,b)=>a.localeCompare(b,'pt-BR'));
 const cards=()=>uniq(rows.map(r=>r.card)).sort();
 const months=()=>uniq(rows.map(r=>r.m)).sort();
@@ -276,6 +280,7 @@ async function loadAll(){
   try{let pa=[],pf=0;for(;;){const {data}=ok(await sb.from('projecao').select('*').order('id',{ascending:true}).range(pf,pf+999));pa=pa.concat(data);if(data.length<1000)break;pf+=1000;}
     proj=pa.map(fromDbP);projOk=true;}catch(e){proj=[];projOk=false;}
   try{const l=ok(await sb.from('limites_cartao').select('*'));lims={};ccfg={};l.data.forEach(x=>{if(+x.limite>0)lims[x.cartao]=+x.limite;if(x.dia_fechamento||x.dia_vencimento)ccfg[x.cartao]={fec:x.dia_fechamento||null,ven:x.dia_vencimento||null};});limOk=true;}catch(e){lims={};ccfg={};limOk=false;}
+  await loadMei();
   loaded=true;
 }
 async function reload(){try{await loadAll();}catch(e){toast('Erro ao carregar: '+(e.message||e));}render();}
@@ -333,7 +338,7 @@ function limLeft(card,extra){card=String(card||'').trim().toUpperCase();const L=
   return L-sum(rows.filter(r=>r.card===card&&r.s!=='P'),r=>r.v)-(extra||0);}
 
 /* ---------- UI state ---------- */
-let UI={tab:'painel',month:CUR,pj:{start:'',n:12,z:true},per:{mode:'mes',year:now.getFullYear(),from:'',to:''},f:{q:'',m:'',cat:'',card:'',s:''},sort:{k:'d',dir:-1},limit:150,sel:new Set()};
+let UI={mei:{year:now.getFullYear()},tab:'painel',month:CUR,pj:{start:'',n:12,z:true},per:{mode:'mes',year:now.getFullYear(),from:'',to:''},f:{q:'',m:'',cat:'',card:'',s:''},sort:{k:'d',dir:-1},limit:150,sel:new Set()};
 try{const u=JSON.parse(sessionStorage.getItem('md-ui')||'null');if(u){UI.tab=u.tab||UI.tab;UI.month=u.month||UI.month;UI.f=Object.assign(UI.f,u.f||{});UI.sort=u.sort||UI.sort;if(u.per)UI.per=Object.assign(UI.per,u.per);if(u.pj)UI.pj=Object.assign(UI.pj,u.pj);}}catch(e){}
 function saveUI(){try{sessionStorage.setItem('md-ui',JSON.stringify({tab:UI.tab,month:UI.month,per:UI.per,pj:UI.pj,f:UI.f,sort:UI.sort}))}catch(e){}}
 const TABS=[
@@ -344,6 +349,7 @@ const TABS=[
  ['parcelas','Parcelamentos','<path d="M12 2v20M5 7h10a4 4 0 0 1 0 8H7"/>','Parcelas'],
  ['projecao','Projeção','<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>'],
  ['orcamento','Orçamento','<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>','Orçam.'],
+ ['mei','Faturamento MEI','<path d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6"/>','MEI'],
  ['dados','Dados','<path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/>']];
 if(location.hash&&TABS.some(t=>'#'+t[0]===location.hash))UI.tab=location.hash.slice(1);
 
@@ -426,7 +432,7 @@ root.innerHTML=`
 <div class="modal-bg" id="mbg"><div class="modal" id="modal"></div></div>
 <datalist id="dl-cat"></datalist><datalist id="dl-card"></datalist>`;
 document.querySelectorAll('.nav a').forEach(a=>a.onclick=()=>go(a.dataset.tab));
-document.getElementById('fab').onclick=()=>openNew();
+document.getElementById('fab').onclick=()=>UI.tab==='mei'?openMeiNew():openNew();
 document.getElementById('mbg').addEventListener('mousedown',e=>{if(e.target.id==='mbg')closeModal()});
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
@@ -441,8 +447,8 @@ function render(){
   document.getElementById('dl-cat').innerHTML=cats().map(c=>`<option value="${esc(c)}">`).join('');
   document.getElementById('dl-card').innerHTML=cards().map(c=>`<option value="${esc(c)}">`).join('');
   killCharts();
-  if(!rows.length&&UI.tab!=='dados'){vVazio();renderSave();return;}
-  ({painel:vPainel,lancamentos:vLanc,faturas:vFat,cartoes:vCart,parcelas:vParc,projecao:vProj,orcamento:vOrc,dados:vDados})[UI.tab]();
+  if(!rows.length&&UI.tab!=='dados'&&UI.tab!=='mei'){vVazio();renderSave();return;}
+  ({painel:vPainel,lancamentos:vLanc,faturas:vFat,cartoes:vCart,parcelas:vParc,projecao:vProj,orcamento:vOrc,mei:vMei,dados:vDados})[UI.tab]();
   renderSave();
 }
 function vVazio(){document.getElementById('view').innerHTML=header('Bem-vindo')+`<div class="card empty" style="color:var(--text)"><p style="font-size:15px">Nenhum lançamento ainda.</p><p class="hint">Importe sua planilha (aba “Despesas Gerais”) para trazer todo o histórico, ou cadastre a primeira despesa.</p><div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn pri" id="gimp">Importar planilha</button><button class="btn" id="gnew">Nova despesa</button></div></div>`;
@@ -917,6 +923,162 @@ function vOrc(){
   v.querySelectorAll('[data-bud]').forEach(i=>i.onchange=()=>setBudget(i.dataset.bud,r2(pv(i.value))));
 }
 
+/* ---------- FATURAMENTO MEI ---------- */
+/* Limites legais (LC 123/2006 art. 18-A, atualizado pela LC 238/2026): até 2026 R$ 81 mil; 2027 R$ 110 mil; 2028 em diante R$ 140 mil.
+   Início de atividade no ano: limite mensal × meses de atividade (fração de mês conta como mês inteiro).
+   Até 20% acima: DAS complementar sobre o excesso e vira ME no ano seguinte. Mais de 20%: desenquadramento retroativo. */
+const MEI_TIPO={S:'Serviços',C:'Comércio',I:'Indústria'};
+const meiBase=y=>y<=2026?81000:y===2027?110000:140000;
+function meiFromDb(x){return {id:x.id,d:String(x.data).slice(0,10),desc:x.descricao,cli:x.cliente||'',t:x.tipo||'S',v:+x.valor,nf:x.nota_fiscal||''};}
+function meiToDb(r){return {data:r.d,descricao:r.desc,cliente:r.cli||null,tipo:r.t,valor:r2(r.v),nota_fiscal:r.nf||null};}
+const meiCfgDb=()=>({inicio_atividade:meiCfg.ini||null,alerta_pct:meiCfg.al||80,limites:meiCfg.lim||{}});
+async function loadMei(){
+  try{let a=[],f=0;for(;;){const {data}=ok(await sb.from('mei_faturamento').select('*').order('data',{ascending:true}).range(f,f+999));a=a.concat(data);if(data.length<1000)break;f+=1000;}
+    mei=a.map(meiFromDb);
+    const c=ok(await sb.from('mei_config').select('*').maybeSingle());const x=c.data;
+    meiCfg={ini:x&&x.inicio_atividade?String(x.inicio_atividade).slice(0,10):null,al:x&&x.alerta_pct||80,lim:(x&&x.limites)||{}};meiOk=true;
+  }catch(e){mei=[];meiOk=false;}
+}
+/* meses de atividade no ano y (1..12) e mês inicial */
+function meiMeses(y){const ini=meiCfg.ini;if(!ini)return {m0:1,n:12};const iy=+ini.slice(0,4),im=+ini.slice(5,7);
+  if(iy>y)return {m0:13,n:0};if(iy<y)return {m0:1,n:12};return {m0:im,n:13-im};}
+/* limite do ano: personalizado (se você digitou) ou o legal, proporcional ao início da atividade */
+function meiLim(y){const o=+(meiCfg.lim||{})[y];if(o>0)return {v:o,pers:true};const {n}=meiMeses(y);return {v:r2(meiBase(y)/12*n),pers:false,prop:n<12,n};}
+const meiAno=y=>mei.filter(r=>+r.d.slice(0,4)===y);
+function meiStatus(fat,L){const p=L?fat/L*100:0,al=meiCfg.al||80;
+  if(fat>L*1.2)return {c:'over',p,t:'Passou mais de 20% do limite',h:'O desenquadramento é retroativo a janeiro (ou à abertura): os impostos do ano inteiro são recalculados como Microempresa. Procure um contador agora.'};
+  if(fat>L)return {c:'over',p,t:'Passou do limite (até 20%)',h:`Até ${brl(L*1.2)} você paga um DAS complementar sobre o excesso de ${brl(fat-L)} e vira Microempresa a partir de janeiro do ano seguinte. Acima disso o desenquadramento é retroativo.`};
+  if(p>=al)return {c:'warn',p,t:'Atenção: perto do limite',h:`Você já usou ${Math.round(p)}% do limite. Restam ${brl(L-fat)} para o ano.`};
+  return {c:'ok',p,t:'Dentro do limite',h:`Restam ${brl(L-fat)} para o ano.`};}
+function vMei(){
+  const v=document.getElementById('view');const Y=UI.mei.year;
+  const top=`<div class="top"><h1>Faturamento MEI</h1><div class="monthpick"><button data-my="-1" aria-label="Ano anterior">‹</button><span>${Y}</span><button data-my="1" aria-label="Próximo ano">›</button><button data-my="0" style="font-size:12px">Hoje</button></div><button class="btn pri addtop" id="mei-new">+ Novo faturamento</button></div>`;
+  if(!meiOk){v.innerHTML=top+`<div class="card"><h3>Falta criar as tabelas do MEI</h3><p class="hint" style="margin-top:0">Rode o <b>schema.sql</b> atualizado no SQL Editor do Supabase e recarregue a página.</p></div>`;bindMeiTop(v);return;}
+  const L=meiLim(Y),lim=L.v,list=meiAno(Y),fat=sum(list,r=>r.v);const {m0,n}=meiMeses(Y);
+  const cy=now.getFullYear(),cm=now.getMonth()+1;
+  const MS=[];for(let i=1;i<=12;i++)MS.push(Y+'-'+String(i).padStart(2,'0'));
+  const pm={},pmS={},pmC={};list.forEach(r=>{const m=r.d.slice(0,7);pm[m]=(pm[m]||0)+r.v;if(r.t==='S')pmS[m]=(pmS[m]||0)+r.v;else pmC[m]=(pmC[m]||0)+r.v;});
+  let acc=0;const ac=MS.map(m=>acc+=(pm[m]||0));
+  const elapsed=Y<cy?n:Y>cy?0:Math.max(0,Math.min(n,cm-m0+1));          // meses de atividade já decorridos
+  const left=Y<cy?0:Y>cy?n:Math.max(0,n-elapsed+1);                     // meses que faltam (contando o atual)
+  const proj=elapsed?fat/elapsed*n:0;
+  const S=lim?meiStatus(fat,lim):{c:'',p:0,t:'Sem atividade neste ano',h:'O início da atividade está depois deste ano.'};
+  const porMes=left?Math.max(0,lim-fat)/left:0;
+  const al=meiCfg.al||80;
+  const mk=pct=>`<span style="position:absolute;left:${pct}%;top:-3px;bottom:-3px;width:2px;background:var(--text-2);opacity:.6"></span>`;
+  const barW=lim?Math.min(100,fat/(lim*1.2)*100):0; /* a barra vai até 120% do limite */
+  v.innerHTML=top+`
+  <div class="grid kpis">
+   <div class="card kpi"><div class="lbl">Faturado em ${Y}</div><div class="val">${brl(fat)}</div><div class="sub">${list.length} lançamento${list.length===1?'':'s'} · ${lim?Math.round(S.p)+'% do limite':'—'}</div></div>
+   <div class="card kpi"><div class="lbl">Ainda pode faturar</div><div class="val ${fat>lim?'up':''}">${fat>lim?'−'+brl(fat-lim):brl(lim-fat)}</div><div class="sub">limite ${brl(lim)}${L.pers?' (personalizado)':L.prop?` (proporcional: ${L.n} meses)`:''}</div></div>
+   <div class="card kpi"><div class="lbl">Média por mês até dezembro</div><div class="val">${left?brl(porMes):'—'}</div><div class="sub">${left?`para fechar no limite · ${left} ${left===1?'mês':'meses'} restantes`:Y<cy?'ano encerrado':'—'}</div></div>
+   <div class="card kpi"><div class="lbl">Projeção no ritmo atual</div><div class="val ${proj>lim?'up':''}">${elapsed&&Y>=cy?brl(proj):'—'}</div><div class="sub">${elapsed&&Y>=cy?(proj>lim?`passa do limite em ${brl(proj-lim)}`:`média de ${brl(fat/elapsed)} por mês`):Y<cy?'ano encerrado':'sem meses decorridos'}</div></div>
+  </div>
+  <div class="card" style="margin-top:14px;border-color:${S.c==='over'?'var(--bad)':S.c==='warn'?'var(--warn)':'var(--line)'}">
+   <h3 class="st ${S.c}" style="margin-bottom:6px">${S.c==='over'?'✕ ':S.c==='warn'?'! ':'✓ '}${S.t}</h3>
+   <div style="position:relative;margin:14px 0 6px"><div class="bar ${S.c}" style="height:12px"><div style="width:${barW}%"></div></div>${lim?mk(al/1.2)+mk(100/1.2):''}</div>
+   <div class="meibar-lbl"><span>${al}% · ${brlk(lim*al/100)}</span><span>limite · ${brlk(lim)}</span><span>+20% · ${brlk(lim*1.2)}</span></div>
+   <p class="hint" style="margin:10px 0 0">${S.h}</p></div>
+  <div class="card" style="margin-top:14px"><h3>Acumulado x limite</h3>
+   <div class="legend"><span><i style="background:var(--accent)"></i>Faturado no mês</span><span><i style="background:var(--text);height:3px;vertical-align:3px"></i>Acumulado</span><span><i style="background:var(--bad);height:3px;vertical-align:3px"></i>Limite</span></div>
+   <div class="chartbox"><canvas id="cMei"></canvas></div></div>
+  <div class="grid meigrid" style="margin-top:14px">
+   <div class="card"><h3>Mês a mês <small><button class="btn sm" id="mei-x">Exportar .xlsx</button></small></h3>
+    <div style="overflow:auto"><table class="fat meitab"><thead><tr><th style="text-align:left">Mês</th><th class="mx">Serviços</th><th class="mx">Comércio/Ind.</th><th>Total</th><th>Acumulado</th><th>% limite</th></tr></thead><tbody>
+    ${MS.map((m,i)=>{const on=i+1>=m0,cur=m===CUR;const p=lim?ac[i]/lim*100:0;return `<tr class="${cur?'cur':''}" style="${on?'':'opacity:.45'}"><td style="text-align:left">${mLbl(m)}</td><td class="mx">${pmS[m]?numf(pmS[m]):'–'}</td><td class="mx">${pmC[m]?numf(pmC[m]):'–'}</td><td><b>${pm[m]?numf(pm[m]):'–'}</b></td><td>${numf(ac[i])}</td><td class="${p>100?'up':p>=al?'st warn':''}">${lim&&ac[i]?Math.round(p)+'%':'–'}</td></tr>`}).join('')}
+    <tr class="tot"><td style="text-align:left"><b>Total</b></td><td class="mx"><b>${numf(sum(MS,m=>pmS[m]||0))}</b></td><td class="mx"><b>${numf(sum(MS,m=>pmC[m]||0))}</b></td><td><b>${numf(fat)}</b></td><td></td><td></td></tr>
+    </tbody></table></div>
+    <div class="hint" style="margin-top:8px"><span class="mobile-only" style="margin-bottom:4px">No ano: Serviços <b>${brl(sum(MS,m=>pmS[m]||0))}</b> · Comércio/Indústria <b>${brl(sum(MS,m=>pmC[m]||0))}</b></span>Os totais de <b>Serviços</b> e <b>Comércio/Indústria</b> são os valores que você informa na declaração anual (DASN-SIMEI).</div></div>
+   <div class="card"><h3>Configurações do MEI</h3><form class="form" id="mei-cfg" style="grid-template-columns:1fr 1fr">
+    <div class="fld"><label>Início da atividade (CNPJ)</label><input type="date" id="mc-ini" value="${esc(meiCfg.ini||'')}"></div>
+    <div class="fld"><label>Avisar a partir de (%)</label><input type="number" id="mc-al" min="50" max="100" value="${al}"></div>
+    <div class="fld full" style="grid-column:1/-1"><label>Limite de ${Y} (R$) — vazio usa o valor da lei</label><input id="mc-lim" inputmode="decimal" value="${L.pers?numf(lim):''}" placeholder="${numf(r2(meiBase(Y)/12*n))}"></div>
+    <div class="fld full hint" style="grid-column:1/-1">Lei: R$ 81 mil até 2026, R$ 110 mil em 2027 e R$ 140 mil a partir de 2028 (LC 238/2026). No ano em que o CNPJ abriu, o limite é proporcional aos meses de atividade. Se a lei mudar, digite o novo valor aqui.</div>
+    <div class="actions full" style="grid-column:1/-1"><button class="btn pri" type="submit">Salvar</button></div></form></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Lançamentos de ${Y} <small>${list.length}</small></h3>
+   ${list.length?`<div class="tablewrap"><table class="meilist"><thead><tr><th>Data</th><th>Descrição</th><th class="mx">Tipo</th><th class="mx">NF</th><th class="num">Valor</th><th></th></tr></thead><tbody>
+   ${[...list].sort((a,b)=>b.d.localeCompare(a.d)||b.id-a.id).map(r=>`<tr><td style="white-space:nowrap">${dLbl(r.d)}</td><td><div class="desc" title="${esc(r.desc)}">${esc(r.desc)}</div><span class="hint">${[r.cli,MEI_TIPO[r.t]].filter(Boolean).map(esc).join(' · ')}</span></td><td class="mx">${MEI_TIPO[r.t]}</td><td class="hint mx">${esc(r.nf)||'–'}</td><td class="num">${brl(r.v)}</td><td style="text-align:right"><button class="iconbtn" data-me="${r.id}" title="Editar">✎</button></td></tr>`).join('')}
+   </tbody></table></div>`:`<div class="empty">Nenhum faturamento em ${Y}. Clique em <b>+ Novo faturamento</b> para lançar uma nota ou um recebimento.</div>`}</div>`;
+  bindMeiTop(v);
+  document.getElementById('mei-x').onclick=()=>exportMei(Y);
+  v.querySelectorAll('[data-me]').forEach(b=>b.onclick=()=>openMeiEdit(+b.dataset.me));
+  document.getElementById('mei-cfg').onsubmit=e=>{e.preventDefault();
+    const ini=document.getElementById('mc-ini').value||null,alv=Math.max(50,Math.min(100,+document.getElementById('mc-al').value||80)),lv=r2(pv(document.getElementById('mc-lim').value));
+    const lim2=Object.assign({},meiCfg.lim);if(lv>0)lim2[Y]=lv;else delete lim2[Y];
+    meiCfg={ini,al:alv,lim:lim2};render();
+    run(async()=>{ok(await sb.from('mei_config').upsert(Object.assign({user_id:USER.id},meiCfgDb()),{onConflict:'user_id'}));},'Configurações do MEI salvas');};
+  if(typeof Chart!=='undefined'){
+    const o=baseOpts();o.interaction={mode:'index',intersect:false};
+    o.plugins.tooltip.callbacks={title:c=>mLong(MS[c[0].dataIndex]),label:c=>c.dataset.label+': '+brl(c.parsed.y)};
+    const lastM=Y<cy?12:Y>cy?0:cm;
+    charts.push(new Chart(document.getElementById('cMei'),{type:'bar',data:{labels:MS.map(mLbl),datasets:[
+      {type:'bar',label:'Faturado no mês',data:MS.map(m=>pm[m]||0),backgroundColor:css('--accent'),borderRadius:4,borderSkipped:'start',maxBarThickness:22},
+      {type:'line',label:'Acumulado',data:ac.map((x,i)=>i<lastM?x:null),borderColor:css('--text'),backgroundColor:css('--text'),borderWidth:2,pointRadius:3,tension:0,spanGaps:false},
+      {type:'line',label:'Limite',data:MS.map(()=>lim),borderColor:css('--bad'),borderWidth:2,borderDash:[6,4],pointRadius:0}]},options:o}));
+  }
+}
+function bindMeiTop(v){
+  v.querySelectorAll('[data-my]').forEach(b=>b.onclick=()=>{const k=+b.dataset.my;UI.mei.year=k?UI.mei.year+k:now.getFullYear();render();});
+  document.getElementById('mei-new').onclick=()=>openMeiNew();
+}
+/* formulário de novo/editar faturamento, com aviso de quanto do limite vai usar */
+function meiForm(r){
+  const today=todayStr();r=r||{d:today,desc:'',cli:'',t:(mei[mei.length-1]||{}).t||'S',v:0,nf:''};
+  return `<form class="form" id="fmei">
+   <div class="fld full"><label>Descrição</label><input id="m-desc" required maxlength="200" value="${esc(r.desc)}" placeholder="Ex.: Serviço de manutenção"></div>
+   <div class="fld"><label>Valor (R$)</label><input id="m-v" inputmode="decimal" required value="${r.v?numf(r.v):''}" placeholder="0,00"></div>
+   <div class="fld"><label>Data</label><input id="m-d" type="date" required value="${r.d}"></div>
+   <div class="fld"><label>Tipo de receita</label><select id="m-t">${Object.entries(MEI_TIPO).map(([k,l])=>`<option value="${k}" ${r.t===k?'selected':''}>${l}</option>`).join('')}</select></div>
+   <div class="fld"><label>Nº da nota fiscal (opcional)</label><input id="m-nf" maxlength="60" value="${esc(r.nf)}"></div>
+   <div class="fld full"><label>Cliente (opcional)</label><input id="m-cli" maxlength="120" value="${esc(r.cli)}"></div>
+   <div class="fld full hint" id="m-prev"></div>
+   <div class="actions full" style="grid-column:1/-1">${r.id?'<button type="button" class="btn danger left" id="m-del">Excluir…</button>':''}<button type="button" class="btn" data-x>Cancelar</button><button class="btn pri" type="submit">${r.id?'Salvar':'Adicionar'}</button></div></form>`;
+}
+function bindMeiForm(r,onSave){
+  const q=id=>document.getElementById(id);
+  const prev=()=>{const val=pv(q('m-v').value),d=q('m-d').value;if(!val||!d){q('m-prev').innerHTML='';return;}
+    const y=+d.slice(0,4),lim=meiLim(y).v,base=sum(meiAno(y).filter(x=>!r||x.id!==r.id),x=>x.v),tot=base+val;
+    if(!lim){q('m-prev').innerHTML='<b class="up">⚠ Essa data é antes do início da atividade do MEI.</b>';return;}
+    const p=tot/lim*100;
+    q('m-prev').innerHTML=tot>lim*1.2?`<b class="up">⚠ Com este valor ${y} fecha em ${brl(tot)} — mais de 20% acima do limite (desenquadramento retroativo).</b>`
+      :tot>lim?`<b class="up">⚠ Com este valor você passa do limite de ${y} em ${brl(tot-lim)}.</b>`
+      :`<span class="${p>=(meiCfg.al||80)?'up':'down'}">Depois deste, ${y} fica em ${brl(tot)} (${Math.round(p)}% do limite) · restam ${brl(lim-tot)}</span>`;};
+  ['m-v','m-d'].forEach(i=>q(i).oninput=prev);prev();
+  document.querySelector('#modal [data-x]').onclick=closeModal;
+  q('fmei').onsubmit=e=>{e.preventDefault();const val=pv(q('m-v').value);if(!(val>0)){q('m-v').focus();return;}
+    const desc=q('m-desc').value.replace(/\s+/g,' ').trim();if(!desc){q('m-desc').focus();return;}
+    closeModal();onSave({d:q('m-d').value,desc,cli:q('m-cli').value.trim(),t:q('m-t').value,v:r2(val),nf:q('m-nf').value.trim()});};
+}
+function openMeiNew(){
+  if(!meiOk){toast('Rode o schema.sql atualizado no Supabase para usar o MEI.');return;}
+  modal('<h2>Novo faturamento MEI</h2>'+meiForm());
+  bindMeiForm(null,r=>{UI.mei.year=+r.d.slice(0,4);
+    run(async()=>{const {data}=ok(await sb.from('mei_faturamento').insert(meiToDb(r)).select().single());mei.push(meiFromDb(data));mei.sort((a,b)=>a.d.localeCompare(b.d));render();},'Faturamento adicionado');});
+}
+function openMeiEdit(id){
+  const r=mei.find(x=>x.id===id);if(!r)return;
+  modal('<h2>Editar faturamento</h2>'+meiForm(r));
+  bindMeiForm(r,n=>{Object.assign(r,n);mei.sort((a,b)=>a.d.localeCompare(b.d));render();
+    run(async()=>{ok(await sb.from('mei_faturamento').update(meiToDb(r)).eq('id',id));},'Faturamento atualizado');});
+  document.getElementById('m-del').onclick=()=>confirmBox('Excluir este faturamento?',r.desc+' · '+brl(r.v),'Excluir',()=>{
+    mei=mei.filter(x=>x.id!==id);render();run(async()=>{ok(await sb.from('mei_faturamento').delete().eq('id',id));},'Faturamento excluído');});
+}
+function exportMei(Y){
+  if(typeof XLSX==='undefined'){toast('Biblioteca de planilha não carregou.');return;}
+  const list=meiAno(Y),lim=meiLim(Y).v;
+  const a1=[['DATA','DESCRIÇÃO','CLIENTE','TIPO','NOTA FISCAL','VALOR']];
+  list.forEach(r=>a1.push([new Date(r.d+'T12:00:00'),r.desc,r.cli,MEI_TIPO[r.t],r.nf,r.v]));
+  const ws1=XLSX.utils.aoa_to_sheet(a1,{cellDates:true});for(let i=2;i<=a1.length;i++){if(ws1['A'+i])ws1['A'+i].z='dd/mm/yyyy';if(ws1['F'+i])ws1['F'+i].z='"R$" #,##0.00';}
+  ws1['!cols']=[{wch:11},{wch:40},{wch:24},{wch:11},{wch:12},{wch:13}];
+  const a2=[['MÊS','SERVIÇOS','COMÉRCIO/INDÚSTRIA','TOTAL','ACUMULADO']];let acc=0;
+  for(let i=1;i<=12;i++){const m=Y+'-'+String(i).padStart(2,'0'),l=list.filter(r=>r.d.slice(0,7)===m),s=sum(l.filter(r=>r.t==='S'),r=>r.v),c=sum(l.filter(r=>r.t!=='S'),r=>r.v);acc+=s+c;a2.push([mLbl(m),s,c,s+c,acc]);}
+  a2.push([],['TOTAL DO ANO',sum(list.filter(r=>r.t==='S'),r=>r.v),sum(list.filter(r=>r.t!=='S'),r=>r.v),acc],['LIMITE',lim],['RESTANTE',r2(lim-acc)]);
+  const ws2=XLSX.utils.aoa_to_sheet(a2);Object.keys(ws2).forEach(k=>{if(k[0]!=='!'&&ws2[k].t==='n')ws2[k].z='#,##0.00';});ws2['!cols']=[{wch:14},{wch:13},{wch:20},{wch:13},{wch:13}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws2,'Resumo '+Y);XLSX.utils.book_append_sheet(wb,ws1,'Lançamentos');
+  download(new Blob([XLSX.write(wb,{bookType:'xlsx',type:'array'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'faturamento-mei-'+Y+'.xlsx');
+}
+
 /* ---------- DADOS ---------- */
 function vDados(){
   const v=document.getElementById('view');
@@ -924,7 +1086,7 @@ function vDados(){
   const kc={};rows.forEach(r=>kc[r.card]=(kc[r.card]||0)+1);
   v.innerHTML=header('Dados')+`
   <div class="grid half">
-   <div class="card"><h3>Exportar e backup</h3><p class="hint" style="margin-top:0">A planilha sai no mesmo formato da aba “Despesas Gerais”. O backup (.json) guarda tudo, inclusive os limites de orçamento e dos cartões.</p>
+   <div class="card"><h3>Exportar e backup</h3><p class="hint" style="margin-top:0">A planilha sai no mesmo formato da aba “Despesas Gerais”. O backup (.json) guarda tudo, inclusive os limites de orçamento, dos cartões e o faturamento do MEI.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="bx">Exportar tudo (.xlsx)</button><button class="btn" id="bxf">Exportar filtro de Lançamentos</button><button class="btn" id="bj">Backup (.json)</button></div></div>
    <div class="card"><h3>Importar</h3><p class="hint" style="margin-top:0">Planilha no formato da sua (DATA, DESCRIÇÃO, CATEGORIA, VALOR TOTAL, CARTÃO…) ou um backup .json. Linhas que já existem são ignoradas.</p>
     <input type="file" id="fi" accept=".xlsx,.xls,.csv,.json"><div class="hint" id="imsg" style="margin-top:8px"></div></div>
@@ -937,7 +1099,7 @@ function vDados(){
   bindHeader(v);
   document.getElementById('bx').onclick=()=>exportX(rows,'despesas.xlsx');
   document.getElementById('bxf').onclick=()=>exportX(filtered(),'despesas-filtro.xlsx');
-  document.getElementById('bj').onclick=()=>download(new Blob([JSON.stringify({versao:1,gerado_em:new Date().toISOString(),orcamentos:budgets,limites_cartao:lims,cartoes_cfg:ccfg,despesas:rows.map(toDb),projecao:proj.map(toDbP)},null,1)],{type:'application/json'}),'backup-despesas-'+new Date().toISOString().slice(0,10)+'.json');
+  document.getElementById('bj').onclick=()=>download(new Blob([JSON.stringify({versao:1,gerado_em:new Date().toISOString(),orcamentos:budgets,limites_cartao:lims,cartoes_cfg:ccfg,despesas:rows.map(toDb),projecao:proj.map(toDbP),mei_faturamento:mei.map(meiToDb),mei_config:meiCfgDb()},null,1)],{type:'application/json'}),'backup-despesas-'+new Date().toISOString().slice(0,10)+'.json');
   document.getElementById('fi').onchange=e=>importFile(e.target.files[0]);
   document.getElementById('blo').onclick=logout;
   document.getElementById('bpw').onclick=openPw;
@@ -994,14 +1156,15 @@ function importFile(file){
   const msg=document.getElementById('imsg');if(!file)return;
   const fr=new FileReader();
   fr.onload=()=>{try{
-    let add=[],skip=0,bud=null,pjb=null,lmb=null;
+    let add=[],skip=0,bud=null,pjb=null,lmb=null,mfb=null,mcb=null;
     /* compara por quantidade: compras idênticas no mesmo dia são mantidas */
     const cnt=new Map();rows.forEach(r=>{const k=rowKey(r);cnt.set(k,(cnt.get(k)||0)+1)});
     const exists=r=>{const k=rowKey(r),c=cnt.get(k)||0;if(c>0){cnt.set(k,c-1);return true}return false};
     if(/\.json$/i.test(file.name)){
       const j=JSON.parse(new TextDecoder().decode(fr.result));
       (j.despesas||[]).forEach(x=>{const r=fromDb(x);if(exists(r)){skip++;return}add.push(r);});
-      bud=j.orcamentos||null;lmb=(j.limites_cartao&&Object.keys(j.limites_cartao).length)||(j.cartoes_cfg&&Object.keys(j.cartoes_cfg).length)?{l:j.limites_cartao||{},c:j.cartoes_cfg||{}}:null;pjb=Array.isArray(j.projecao)&&j.projecao.length?j.projecao.map(x=>({t:x.tipo,desc:x.descricao,dia:x.dia,m:String(x.mes).slice(0,7),v:+x.valor,pg:!!x.pago,obs:x.obs||''})):null;
+      bud=j.orcamentos||null;lmb=(j.limites_cartao&&Object.keys(j.limites_cartao).length)||(j.cartoes_cfg&&Object.keys(j.cartoes_cfg).length)?{l:j.limites_cartao||{},c:j.cartoes_cfg||{}}:null;mfb=Array.isArray(j.mei_faturamento)&&j.mei_faturamento.length?j.mei_faturamento.map(meiFromDb).filter(x=>!mei.some(y=>y.d===x.d&&y.desc===x.desc&&Math.abs(y.v-x.v)<0.005)):null;if(mfb&&!mfb.length)mfb=null;mcb=j.mei_config||null;
+      pjb=Array.isArray(j.projecao)&&j.projecao.length?j.projecao.map(x=>({t:x.tipo,desc:x.descricao,dia:x.dia,m:String(x.mes).slice(0,7),v:+x.valor,pg:!!x.pago,obs:x.obs||''})):null;
     }else{
       if(typeof XLSX==='undefined')throw new Error('biblioteca de planilha não carregou');
       const wb=XLSX.read(new Uint8Array(fr.result),{type:'array',cellDates:true});
@@ -1021,13 +1184,14 @@ function importFile(file){
         if(exists(r)){skip++;continue}
         const gk=n>1?[r.d,r.desc,r.tot,r.card,r.n].join('|'):Math.random();r.g=gm[gk]||(gm[gk]=uuid());add.push(r);}
     }
-    if(!add.length&&!bud&&!pjb&&!lmb){msg.textContent='Nenhuma linha nova encontrada ('+skip+' já existiam).';return;}
-    confirmBox(`Importar ${add.length} lançamentos novos?`,`${skip} linhas já existiam e serão ignoradas. Total importado: ${brl(sum(add,r=>r.v))}.${bud?' Os limites de orçamento do backup também serão restaurados.':''}${pjb?' A projeção (receitas e despesas previstas) também será restaurada.':''}${lmb?' Os limites, fechamentos e vencimentos dos cartões também serão restaurados.':''}`,'Importar',async()=>{
+    if(!add.length&&!bud&&!pjb&&!lmb&&!mfb){msg.textContent='Nenhuma linha nova encontrada ('+skip+' já existiam).';return;}
+    confirmBox(`Importar ${add.length} lançamentos novos?`,`${skip} linhas já existiam e serão ignoradas. Total importado: ${brl(sum(add,r=>r.v))}.${bud?' Os limites de orçamento do backup também serão restaurados.':''}${pjb?' A projeção (receitas e despesas previstas) também será restaurada.':''}${lmb?' Os limites, fechamentos e vencimentos dos cartões também serão restaurados.':''}${mfb?' '+mfb.length+' faturamentos do MEI também serão restaurados.':''}`,'Importar',async()=>{
       msg.textContent='Importando…';
       const okIns=add.length?await insRows(add,add.length+' lançamentos importados'):true;
       if(bud)await run(async()=>{const list=Object.entries(bud).filter(([,l])=>+l>0).map(([categoria,limite])=>({categoria,limite:+limite}));if(list.length)ok(await sb.from('orcamentos').upsert(list,{onConflict:'user_id,categoria'}));},'Orçamento restaurado',true);
       if(lmb&&limOk)await run(async()=>{const list=uniq([...Object.keys(lmb.l),...Object.keys(lmb.c)]).map(cartao=>({cartao,limite:+lmb.l[cartao]>0?+lmb.l[cartao]:null,dia_fechamento:(lmb.c[cartao]||{}).fec||null,dia_vencimento:(lmb.c[cartao]||{}).ven||null}));if(list.length)ok(await sb.from('limites_cartao').upsert(list,{onConflict:'user_id,cartao'}));},'Limites dos cartões restaurados',true);
       if(pjb&&projOk)await run(async()=>{for(const c of chunk(pjb,500))ok(await sb.from('projecao').upsert(c.map(x=>Object.assign({user_id:USER.id},toDbP(x))),{onConflict:'user_id,tipo,descricao,mes'}));},'Projeção restaurada',true);
+      if((mfb||mcb)&&meiOk)await run(async()=>{if(mfb)for(const c of chunk(mfb,500))ok(await sb.from('mei_faturamento').insert(c.map(meiToDb)));if(mcb)ok(await sb.from('mei_config').upsert({user_id:USER.id,inicio_atividade:mcb.inicio_atividade||null,alerta_pct:mcb.alerta_pct||80,limites:mcb.limites||{}},{onConflict:'user_id'}));},'Faturamento MEI restaurado',true);
       const el=document.getElementById('imsg');if(el)el.textContent=okIns?'Importação concluída.':'A importação falhou — veja a mensagem de erro.';
     });
   }catch(e){msg.textContent='Não consegui ler o arquivo: '+e.message;}};
