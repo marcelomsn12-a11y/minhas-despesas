@@ -211,6 +211,12 @@ tbody tr:hover{background:var(--surface-2)}
 .meibar-lbl{display:flex;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
 .meigrid{grid-template-columns:3fr 2fr}
 @media (max-width:900px){.meitab .mx{display:none}.meilist .mx{display:none}.meigrid{grid-template-columns:1fr}}
+th.dragcol{cursor:grab;user-select:none}
+th.dragging,.orow.dragging{opacity:.4}
+th.dropL{box-shadow:inset 3px 0 0 var(--accent)}th.dropR{box-shadow:inset -3px 0 0 var(--accent)}
+.orow{gap:6px}.orow .handle{cursor:grab;color:var(--muted);padding:0 2px}
+.iconbtn:disabled{opacity:.25;cursor:default}
+@media (max-width:900px){.hide-m{display:none}.orow .handle{display:none}}
 </style>
 </head>
 <body>
@@ -261,7 +267,7 @@ const CATFIX={'saque':'Saque','beleza':'Beleza','lazer':'Lazer','anuidade':'Anui
 const normCat=c=>{c=String(c??'').replace(/\s+/g,' ').trim();return CATFIX[c.toLowerCase()]??c;};
 
 /* ---------- estado ---------- */
-let sb=null, USER=null, rows=[], budgets={}, lims={}, ccfg={}, limOk=true, proj=[], projOk=true, mei=[], meiCfg={ini:null,al:80,lim:{}}, meiOk=true, loaded=false;
+let sb=null, USER=null, rows=[], budgets={}, lims={}, ccfg={}, limOk=true, proj=[], projOk=true, mei=[], meiCfg={ini:null,al:80,lim:{}}, meiOk=true, prefs={}, prefsOk=true, loaded=false;
 const cats=()=>uniq(rows.map(r=>r.cat)).sort((a,b)=>a.localeCompare(b,'pt-BR'));
 const cards=()=>uniq(rows.map(r=>r.card)).sort();
 const months=()=>uniq(rows.map(r=>r.m)).sort();
@@ -281,6 +287,7 @@ async function loadAll(){
     proj=pa.map(fromDbP);projOk=true;}catch(e){proj=[];projOk=false;}
   try{const l=ok(await sb.from('limites_cartao').select('*'));lims={};ccfg={};l.data.forEach(x=>{if(+x.limite>0)lims[x.cartao]=+x.limite;if(x.dia_fechamento||x.dia_vencimento)ccfg[x.cartao]={fec:x.dia_fechamento||null,ven:x.dia_vencimento||null};});limOk=true;}catch(e){lims={};ccfg={};limOk=false;}
   await loadMei();
+  await loadPrefs();
   loaded=true;
 }
 async function reload(){try{await loadAll();}catch(e){toast('Erro ao carregar: '+(e.message||e));}render();}
@@ -640,17 +647,19 @@ function drawTable(){
 /* ---------- FATURAS ---------- */
 function vFat(){
   const v=document.getElementById('view');
-  const ms=months();const ks=cards();
+  const ms=months();const all=cards(),ks=fatCols(all),hid=all.length-ks.length;
   const first=ms[0],last=ms[ms.length-1];
   const list=[];for(let m=last;m>=first;m=addM(m,-1))list.push(m);
   const cell={};rows.forEach(r=>{const k=r.m+'|'+r.card;(cell[k]=cell[k]||[]).push(r)});
   const st=a=>a.some(r=>r.s==='T')?'T':(a.every(r=>r.s==='P')?'P':'A');
-  v.innerHTML=header('Faturas por cartão')+`<div class="card"><h3>Valor de cada cartão por mês de pagamento <small>clique num valor para ver a fatura e dar baixa</small></h3>
-  <div style="overflow:auto;max-height:calc(100vh - 200px)"><table class="fat"><thead><tr><th>Mês</th>${ks.map(k=>`<th>${esc(k)}</th>`).join('')}<th>Total</th></tr></thead><tbody>
+  v.innerHTML=header('Faturas por cartão')+`<div class="card"><h3>Valor de cada cartão por mês de pagamento <small><span class="hide-m">clique num valor para ver a fatura e dar baixa · arraste o nome do cartão para mudar a ordem </span><button class="btn sm" id="fat-org">⇄ Organizar colunas</button></small></h3>
+  <div style="overflow:auto;max-height:calc(100vh - 200px)"><table class="fat"><thead><tr><th>Mês</th>${ks.map(k=>`<th draggable="true" data-col="${esc(k)}" class="dragcol" title="Arraste para mudar a ordem">${esc(k)}</th>`).join('')}<th>Total${hid?` <span class="hint" title="O total inclui ${hid} coluna(s) oculta(s)">*</span>`:''}</th></tr></thead><tbody>
   ${list.map(m=>{const tot=sum(rows.filter(r=>r.m===m),r=>r.v);return `<tr class="${m===CUR?'cur':''}"><td><b>${mLbl(m)}</b>${m>CUR?' <span class="hint">futuro</span>':''}</td>${ks.map(k=>{const a=cell[m+'|'+k];if(!a)return '<td class="muted">·</td>';const s=st(a);return `<td><span class="cell" data-cell="${m}|${esc(k)}"><span class="s pill ${s}" style="padding:0 6px">${STI[s]}</span>${brl(sum(a,r=>r.v))}</span></td>`}).join('')}<td><b>${brl(tot)}</b></td></tr>`}).join('')}
   </tbody></table></div>
-  <div class="hint" style="margin-top:8px"><span class="pill P">✓</span> paga &nbsp; <span class="pill A">○</span> em aberto &nbsp; <span class="pill T">!</span> com parcela atrasada</div></div>`;
+  <div class="hint" style="margin-top:8px"><span class="pill P">✓</span> paga &nbsp; <span class="pill A">○</span> em aberto &nbsp; <span class="pill T">!</span> com parcela atrasada${hid?` &nbsp; · &nbsp;* o total inclui ${hid} cartão(ões) oculto(s)`:''}</div></div>`;
   bindHeader(v);
+  document.getElementById('fat-org').onclick=openFatOrg;
+  bindColDrag(v,ks);
   v.querySelectorAll('[data-cell]').forEach(c=>c.onclick=()=>{const i=c.dataset.cell.indexOf('|');openFatura(c.dataset.cell.slice(0,i),c.dataset.cell.slice(i+1))});
 }
 function openFatura(m,k){
@@ -662,6 +671,61 @@ function openFatura(m,k){
   const md=document.getElementById('modal');
   md.querySelector('[data-x]').onclick=closeModal;
   md.querySelectorAll('[data-fs]').forEach(b=>b.onclick=()=>{const s=b.dataset.fs;closeModal();updRows(a.map(r=>r.id),{s},'Fatura '+k+' de '+mLbl(m)+': '+STL[s].toLowerCase());});
+}
+
+
+/* ---------- preferências (ordem das colunas das faturas) ---------- */
+const PREFKEY='md-prefs';
+async function loadPrefs(){
+  try{const {data}=ok(await sb.from('preferencias').select('dados').maybeSingle());prefs=(data&&data.dados)||{};prefsOk=true;
+    if(!data){const l=JSON.parse(localStorage.getItem(PREFKEY)||'null');if(l&&Object.keys(l).length){prefs=l;savePrefs();}}}  // leva para o banco o que estava só no navegador
+  catch(e){prefsOk=false;try{prefs=JSON.parse(localStorage.getItem(PREFKEY)||'{}')||{}}catch(x){prefs={}}}
+}
+function savePrefs(msg){
+  try{localStorage.setItem(PREFKEY,JSON.stringify(prefs))}catch(e){}
+  if(!prefsOk){if(msg)toast(msg+' (salvo só neste navegador)');return;}
+  return run(async()=>{ok(await sb.from('preferencias').upsert({user_id:USER.id,dados:prefs,atualizado_em:new Date().toISOString()},{onConflict:'user_id'}));},msg);
+}
+/* colunas visíveis na ordem escolhida; cartões novos entram no fim */
+function fatCols(all){const P=prefs.fatCols||{},ord=(P.ordem||[]).filter(k=>all.includes(k)),hid=new Set(P.ocultas||[]);
+  return [...ord,...all.filter(k=>!ord.includes(k))].filter(k=>!hid.has(k));}
+function setFatCols(ordem,ocultas,msg){prefs.fatCols={ordem,ocultas};render();savePrefs(msg||'Ordem das colunas salva');}
+/* arrastar o cabeçalho (computador) */
+function bindColDrag(v,ks){let from=null;
+  v.querySelectorAll('th[data-col]').forEach(th=>{
+    th.ondragstart=e=>{from=th.dataset.col;th.classList.add('dragging');e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',from)}catch(x){}};
+    th.ondragend=()=>{th.classList.remove('dragging');v.querySelectorAll('.dropL,.dropR').forEach(x=>x.classList.remove('dropL','dropR'));};
+    th.ondragover=e=>{if(!from)return;e.preventDefault();const r=th.getBoundingClientRect(),right=e.clientX>r.left+r.width/2;th.classList.toggle('dropR',right);th.classList.toggle('dropL',!right);};
+    th.ondragleave=()=>th.classList.remove('dropL','dropR');
+    th.ondrop=e=>{e.preventDefault();const to=th.dataset.col;const r=th.getBoundingClientRect(),right=e.clientX>r.left+r.width/2;if(!from||from===to){from=null;return;}
+      const all=cards(),vis=fatCols(all).filter(k=>k!==from);let i=vis.indexOf(to)+(right?1:0);vis.splice(i,0,from);
+      const P=prefs.fatCols||{},oc=(P.ocultas||[]).filter(k=>all.includes(k));
+      from=null;setFatCols([...vis,...oc],oc);};
+  });}
+/* janela "Organizar colunas" (funciona no celular) */
+function openFatOrg(){
+  const all=cards(),P=prefs.fatCols||{};let hid=new Set((P.ocultas||[]).filter(k=>all.includes(k)));
+  const ord0=(P.ordem||[]).filter(k=>all.includes(k));let L=[...ord0,...all.filter(k=>!ord0.includes(k))];
+  const tot={};rows.forEach(r=>{if(r.m>=addM(CUR,-11)&&r.m<=CUR)tot[r.card]=(tot[r.card]||0)+r.v;});
+  const draw=()=>{document.getElementById('fo-l').innerHTML=L.map((k,i)=>`<div class="r orow" draggable="true" data-i="${i}">
+     <span class="handle" title="Arraste">⠿</span><label class="grow" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" class="chk" data-vis="${i}" ${hid.has(k)?'':'checked'}><span style="${hid.has(k)?'color:var(--muted);text-decoration:line-through':''}">${esc(k)}</span></label>
+     <button type="button" class="iconbtn" data-mv="${i}|-1" ${i?'':'disabled'} aria-label="Subir">▲</button><button type="button" class="iconbtn" data-mv="${i}|1" ${i<L.length-1?'':'disabled'} aria-label="Descer">▼</button></div>`).join('');
+    const l=document.getElementById('fo-l');
+    l.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>{const [i,d]=b.dataset.mv.split('|').map(Number);const j=i+d;if(j<0||j>=L.length)return;[L[i],L[j]]=[L[j],L[i]];draw();});
+    l.querySelectorAll('[data-vis]').forEach(c=>c.onchange=()=>{const k=L[+c.dataset.vis];c.checked?hid.delete(k):hid.add(k);draw();});
+    let from=null;l.querySelectorAll('.orow').forEach(r=>{r.ondragstart=()=>{from=+r.dataset.i;r.classList.add('dragging')};r.ondragend=()=>r.classList.remove('dragging');
+      r.ondragover=e=>e.preventDefault();r.ondrop=e=>{e.preventDefault();const to=+r.dataset.i;if(from==null||from===to)return;const [x]=L.splice(from,1);L.splice(to,0,x);from=null;draw();};});
+  };
+  modal(`<h2>Organizar colunas</h2><p class="hint" style="margin-top:0">Use ▲ ▼ (ou arraste) para mudar a ordem. Desmarque para esconder um cartão — ele continua contando no total do mês.</p>
+   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><button type="button" class="btn sm" id="fo-az">A → Z</button><button type="button" class="btn sm" id="fo-val">Mais usados primeiro</button><button type="button" class="btn sm" id="fo-all">Mostrar todos</button></div>
+   <div class="list-simple" id="fo-l" style="max-height:50vh;overflow:auto"></div>
+   <div class="actions"><button type="button" class="btn" data-x>Cancelar</button><button type="button" class="btn pri" id="fo-ok">Salvar</button></div>`);
+  draw();
+  document.querySelector('#modal [data-x]').onclick=closeModal;
+  document.getElementById('fo-az').onclick=()=>{L.sort((a,b)=>a.localeCompare(b,'pt-BR'));draw();};
+  document.getElementById('fo-val').onclick=()=>{L.sort((a,b)=>(tot[b]||0)-(tot[a]||0)||a.localeCompare(b,'pt-BR'));draw();};
+  document.getElementById('fo-all').onclick=()=>{hid.clear();draw();};
+  document.getElementById('fo-ok').onclick=()=>{if(hid.size===L.length){toast('Deixe pelo menos um cartão visível.');return;}closeModal();setFatCols(L,[...hid]);};
 }
 
 /* ---------- PARCELAMENTOS ---------- */
@@ -1099,7 +1163,7 @@ function vDados(){
   bindHeader(v);
   document.getElementById('bx').onclick=()=>exportX(rows,'despesas.xlsx');
   document.getElementById('bxf').onclick=()=>exportX(filtered(),'despesas-filtro.xlsx');
-  document.getElementById('bj').onclick=()=>download(new Blob([JSON.stringify({versao:1,gerado_em:new Date().toISOString(),orcamentos:budgets,limites_cartao:lims,cartoes_cfg:ccfg,despesas:rows.map(toDb),projecao:proj.map(toDbP),mei_faturamento:mei.map(meiToDb),mei_config:meiCfgDb()},null,1)],{type:'application/json'}),'backup-despesas-'+new Date().toISOString().slice(0,10)+'.json');
+  document.getElementById('bj').onclick=()=>download(new Blob([JSON.stringify({versao:1,gerado_em:new Date().toISOString(),orcamentos:budgets,limites_cartao:lims,cartoes_cfg:ccfg,despesas:rows.map(toDb),projecao:proj.map(toDbP),mei_faturamento:mei.map(meiToDb),mei_config:meiCfgDb(),preferencias:prefs},null,1)],{type:'application/json'}),'backup-despesas-'+new Date().toISOString().slice(0,10)+'.json');
   document.getElementById('fi').onchange=e=>importFile(e.target.files[0]);
   document.getElementById('blo').onclick=logout;
   document.getElementById('bpw').onclick=openPw;
