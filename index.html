@@ -130,6 +130,10 @@ tbody tr:hover{background:var(--surface-2)}
 .fab{display:none}
 .chk{width:16px;height:16px;accent-color:var(--accent)}
 .empty{padding:30px;text-align:center;color:var(--muted)}
+.ib-row{display:grid;grid-template-columns:auto 1fr auto;gap:4px 10px;padding:10px 4px;border-bottom:1px solid var(--line);align-items:start}
+.ib-row>.chk{margin-top:4px}.ib-row.off .ib-main,.ib-row.off .ib-val{opacity:.5}
+.ib-main{display:grid;gap:5px;min-width:0}.ib-val{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ib-in{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 9px;width:100%;min-width:0}
 @media (max-width:900px){
   .side{position:fixed;bottom:0;top:auto;left:0;right:0;width:auto;height:auto;flex-direction:row;padding:6px;border-right:0;border-top:1px solid var(--line);z-index:40;justify-content:space-around}
   .brand,.savebox{display:none}
@@ -1152,7 +1156,7 @@ function vDados(){
   <div class="grid half">
    <div class="card"><h3>Exportar e backup</h3><p class="hint" style="margin-top:0">A planilha sai no mesmo formato da aba “Despesas Gerais”. O backup (.json) guarda tudo, inclusive os limites de orçamento, dos cartões e o faturamento do MEI.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="bx">Exportar tudo (.xlsx)</button><button class="btn" id="bxf">Exportar filtro de Lançamentos</button><button class="btn" id="bj">Backup (.json)</button></div></div>
-   <div class="card"><h3>Importar</h3><p class="hint" style="margin-top:0">Planilha no formato da sua (DATA, DESCRIÇÃO, CATEGORIA, VALOR TOTAL, CARTÃO…) ou um backup .json. Linhas que já existem são ignoradas.</p>
+   <div class="card"><h3>Importar</h3><p class="hint" style="margin-top:0">Planilha no formato da sua (DATA, DESCRIÇÃO, CATEGORIA, VALOR TOTAL, CARTÃO…), um backup .json ou a <b>fatura exportada do Itaú</b> (.xlsx) — nesse caso o sistema mostra o que já foi lançado, sugere a categoria pelo seu histórico e você confere antes de gravar.</p>
     <input type="file" id="fi" accept=".xlsx,.xls,.csv,.json"><div class="hint" id="imsg" style="margin-top:8px"></div></div>
   </div>
   <div class="grid half" style="margin-top:14px">
@@ -1232,6 +1236,7 @@ function importFile(file){
     }else{
       if(typeof XLSX==='undefined')throw new Error('biblioteca de planilha não carregou');
       const wb=XLSX.read(new Uint8Array(fr.result),{type:'array',cellDates:true});
+      const BS=findBankSheet(wb);if(BS){msg.textContent='';openBankImport(BS,file.name);return;}  // fatura exportada do banco
       const ws=wb.Sheets['Despesas Gerais']||wb.Sheets[wb.SheetNames[0]];
       const aoa=XLSX.utils.sheet_to_json(ws,{header:1,raw:true});
       const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().trim();
@@ -1260,6 +1265,147 @@ function importFile(file){
     });
   }catch(e){msg.textContent='Não consegui ler o arquivo: '+e.message;}};
   fr.readAsArrayBuffer(file);
+}
+
+/* ---------- importar fatura do banco (Itaú): limpa, compara com o que já foi lançado e sugere categoria ---------- */
+const nrm=s=>String(s??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+const flat=s=>nrm(s).replace(/[^a-z0-9]/g,'');
+/* cidades que o Itaú cola no fim do nome do estabelecimento ("Santa Fe Comerciosao Paulobr") */
+const CITIES=['sao paulo','sao bernardo do campo','sao bernardo','sao caetano do sul','sao caetano','santo andre','diadema','osasco','guarulhos','barueri','maua','ribeirao pires','rio grande da serra','taboao da serra','embu das artes','embu','cotia','carapicuiba','santana de parnaiba','mogi das cruzes','suzano','praia grande','santos','sao vicente','guaruja','bertioga','ubatuba','caraguatatuba','campinas','jundiai','sorocaba','sao jose dos campos','atibaia','rio de janeiro','curitiba','belo horizonte','florianopolis','brasilia'].map(flat).sort((a,b)=>b.length-a.length);
+function cleanBankDesc(s){
+  const t=String(s||'').replace(/\s+/g,' ').trim();
+  if(!/br$/i.test(t))return t;
+  const c=t.slice(0,-2);
+  for(const city of CITIES){
+    let i=c.length,acc='';
+    while(i>0&&acc.length<city.length){i--;const ch=flat(c[i]);acc=ch+acc;}
+    if(acc===city){const out=c.slice(0,i).replace(/[\s\-*]+$/,'').trim();return out||t;}
+  }
+  return t;
+}
+const BSTOP=new Set(['ltda','comercio','comercial','servicos','servico','loja','lojas','store','brasil','brazil','eireli','paulo','bernardo','caetano','andre','santo','paulobr']);
+const words=s=>nrm(s).split(/[^a-z0-9]+/).filter(w=>w.length>=4&&!BSTOP.has(w));
+/* índice do histórico: descrição exata e palavras → contagem por categoria (cada compra parcelada conta 1 vez) */
+function catIndex(){
+  const EX={},TK={},seen=new Set();
+  rows.forEach(r=>{if(seen.has(r.g))return;seen.add(r.g);if(!r.cat||r.cat==='Outros')return;
+    const f=flat(r.desc);if(f.length>=3){const o=EX[f]||(EX[f]={});o[r.cat]=(o[r.cat]||0)+1;}
+    uniq(words(r.desc)).forEach(w=>{const o=TK[w]||(TK[w]={});o[r.cat]=(o[r.cat]||0)+1;});});
+  const tot=o=>Object.values(o).reduce((a,b)=>a+b,0);
+  return {EX,TK:Object.entries(TK).map(([w,o])=>[w,o,tot(o)]),EXL:Object.entries(EX).filter(([k])=>k.length>=5).map(([k,o])=>[k,o,tot(o)])};
+}
+const topCat=o=>Object.entries(o).sort((a,b)=>b[1]-a[1])[0][0];
+function suggestCat(IX,raw,clean){
+  const f=flat(clean);if(IX.EX[f])return {cat:topCat(IX.EX[f]),src:'h'};
+  const hay=flat(raw),sc={};
+  for(const [k,o,t] of IX.EXL)if(hay.includes(k))for(const c in o)sc[c]=(sc[c]||0)+k.length*2*o[c]/t;
+  for(const [w,o,t] of IX.TK)if(hay.includes(w))for(const c in o)sc[c]=(sc[c]||0)+w.length*o[c]/t;
+  const best=Object.entries(sc).sort((a,b)=>b[1]-a[1])[0];
+  return best&&best[1]>=4?{cat:best[0],src:'s'}:{cat:'Outros',src:'r'};
+}
+/* reconhece a planilha do banco: cabeçalho com DATA, LANÇAMENTO e VALOR */
+function findBankSheet(wb){
+  const norm=s=>nrm(s).toUpperCase().trim();
+  for(const name of wb.SheetNames){
+    const aoa=XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:true,defval:''});
+    const h=aoa.findIndex(r=>r&&r.some(c=>norm(c)==='DATA')&&r.some(c=>/^LANCAMENTO/.test(norm(c)))&&r.some(c=>/^VALOR/.test(norm(c))));
+    if(h>=0){const H=aoa[h].map(norm);const ix=re=>H.findIndex(c=>re.test(c));
+      return {aoa,h,I:{d:ix(/^DATA$/),desc:ix(/^LANCAMENTO/),v:ix(/^VALOR/),parc:ix(/^PARCEL/),fin:ix(/^NUMERO DO CARTAO|^CARTAO|^FINAL/),tipo:ix(/^TIPO DO CARTAO/)}};}
+  }
+  return null;
+}
+const toISO=x=>{if(x instanceof Date)return new Date(x.getTime()+43200000).toISOString().slice(0,10);if(typeof x==='number'&&x>20000)return new Date(Date.UTC(1899,11,30)+x*864e5).toISOString().slice(0,10);
+  const m=String(x||'').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);if(m)return (m[3].length===2?'20'+m[3]:m[3])+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');return null;};
+const numBR=x=>{if(typeof x==='number')return x;const s=String(x||'').trim();const neg=/^-|^\(|-\s*R?\$|\)$/.test(s);const v=pv(s.replace(/[()\-]/g,''));return neg?-v:v;};
+const dayDiff=(a,b)=>Math.abs(Date.parse(a+'T12:00:00Z')-Date.parse(b+'T12:00:00Z'))/864e5;
+function parseBank(S){
+  const out=[],neg=[];
+  for(const a of S.aoa.slice(S.h+1)){
+    if(!a||!String(a[S.I.desc]||'').trim())continue;const d=toISO(a[S.I.d]);if(!d)continue;
+    const val=numBR(a[S.I.v]);const raw=String(a[S.I.desc]).replace(/\s+/g,' ').trim();
+    if(!(val>0)){neg.push({d,raw,v:val});continue;}
+    const pm=String(S.I.parc>=0?a[S.I.parc]:'').match(/(\d+)\s*de\s*(\d+)/i);
+    const p=pm?Math.max(1,+pm[1]):1,n=pm?Math.max(p,+pm[2]):1;
+    out.push({d,raw,desc:cleanBankDesc(raw),v:r2(val),p,n,fin:S.I.fin>=0?String(a[S.I.fin]||'').replace(/\D/g,'').slice(-4):'',tipo:S.I.tipo>=0?String(a[S.I.tipo]||''):''});
+  }
+  return {items:out,neg};
+}
+/* compara com o que já está lançado no cartão escolhido */
+function matchBank(items,card){
+  const used=new Set(),pool=rows.filter(r=>r.card===card);
+  const simName=(a,raw)=>{const h=flat(raw),fa=flat(a);return words(a).some(w=>h.includes(w))||(fa.length>=5&&h.includes(fa.slice(0,5)));};
+  items.forEach(it=>{it.st='new';it.mt=null;
+    const dup=pool.find(r=>!used.has(r.id)&&r.p===it.p&&(it.n===1||r.n===it.n)&&Math.abs(r.v-it.v)<=(it.n>1?0.05:0.02)&&dayDiff(r.d,it.d)<=3);
+    if(dup){used.add(dup.id);it.st='dup';it.mt=dup;}});
+  items.forEach(it=>{if(it.st!=='new')return;
+    const sim=pool.find(r=>!used.has(r.id)&&r.p===it.p&&dayDiff(r.d,it.d)<=2&&simName(r.desc,it.raw));
+    if(sim){used.add(sim.id);it.st='sim';it.mt=sim;}});
+  items.forEach(it=>{if(!it.touched)it.on=it.st==='new';});
+}
+function openBankImport(S,fileName){
+  const {items,neg}=parseBank(S);
+  if(!items.length){toast('Nenhum lançamento encontrado no arquivo.');return;}
+  const IX=catIndex();items.forEach(it=>{const s=suggestCat(IX,it.raw,it.desc);it.cat=s.cat;it.src=s.src;});
+  const allCards=cards();let card=allCards.includes('ITAU')?'ITAU':(allCards.find(c=>/ITA[UÚ]/.test(c))||'ITAU');
+  let view='new';
+  const fins=uniq(items.map(it=>it.fin).filter(Boolean));
+  modal(`<h2>Importar fatura do banco</h2>
+   <div class="hint" style="margin:-8px 0 10px">${esc(fileName||'')}${fins.length?' · cartões final '+fins.map(esc).join(', '):''}</div>
+   <div class="form" style="grid-template-columns:1fr 1fr;margin-bottom:10px">
+    <div class="fld"><label>Lançar no cartão</label><input id="ib-card" list="dl-card" value="${esc(card)}"></div>
+    <div class="fld" id="ib-mf"><label>Fatura paga em</label><input id="ib-m" type="month" value="${addM(CUR,1)}"></div>
+   </div>
+   <div class="summary" id="ib-sum"></div>
+   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px" id="ib-tabs"></div>
+   <div id="ib-l" style="max-height:52vh;overflow:auto"></div>
+   <div class="hint" id="ib-note" style="margin-top:8px"></div>
+   <div class="actions"><button type="button" class="btn left" data-x>Cancelar</button><button type="button" class="btn pri" id="ib-ok">Importar</button></div>`,true);
+  const q=id=>document.getElementById(id);
+  const auto=()=>{const c=ccfg[card];return !!(c&&c.fec&&c.ven);};
+  const monthOf=(it,j)=>auto()?addM(dueMonth(card,it.d),j-1):addM(q('ib-m').value||addM(CUR,1),j-it.p);
+  const stOf=m=>{const dd=dueDate(card,m);return (dd?dd<todayStr():m<CUR)?'P':'A';};
+  const LBL={h:['histórico','down'],s:['sugerida',''],r:['revisar','up']};
+  const draw=()=>{
+    q('ib-mf').style.display=auto()?'none':'';
+    const cnt={new:0,dup:0,sim:0};items.forEach(it=>cnt[it.st]++);
+    const sel=items.filter(it=>it.on),tot=sum(sel,it=>it.v);
+    q('ib-sum').innerHTML=`<span><b>${items.length}</b> no arquivo</span><span><b>${cnt.new}</b> novo${cnt.new===1?'':'s'}</span><span><b>${cnt.dup}</b> já lançado${cnt.dup===1?'':'s'}</span>${cnt.sim?`<span><b>${cnt.sim}</b> parecido${cnt.sim>1?'s':''} (confira)</span>`:''}${neg.length?`<span><b>${neg.length}</b> pagamento/estorno ignorado${neg.length>1?'s':''}</span>`:''}`;
+    q('ib-tabs').innerHTML=[['new','Novos',cnt.new],['sim','Parecidos',cnt.sim],['dup','Já lançados',cnt.dup],['all','Todos',items.length]].filter(t=>t[2]||t[0]==='all'||t[0]===view)
+      .map(t=>`<button type="button" class="btn sm${view===t[0]?' pri':''}" data-vw="${t[0]}">${t[1]} (${t[2]})</button>`).join('');
+    const list=items.map((it,i)=>[it,i]).filter(([it])=>view==='all'||it.st===view);
+    q('ib-l').innerHTML=list.length?list.map(([it,i])=>{const L=LBL[it.src];
+      const info=it.mt?`<div class="hint" style="grid-column:2/-1">${it.st==='dup'?'✓ Já lançado como':'≈ Parecido com'} <b>${esc(it.mt.desc)}</b> · ${dLbl(it.mt.d)} · ${brl(it.mt.v)}${it.mt.n>1?' · '+it.mt.p+'/'+it.mt.n:''}</div>`:'';
+      return `<div class="ib-row${it.on?'':' off'}">
+        <input type="checkbox" class="chk" data-on="${i}" ${it.on?'checked':''} aria-label="Importar esta linha">
+        <div class="ib-main"><div class="hint">${dLbl(it.d)}${it.n>1?' · parcela '+it.p+' de '+it.n:''}${it.fin?' · final '+esc(it.fin):''}</div>
+          <input class="ib-in" data-desc="${i}" value="${esc(it.desc)}" title="${esc(it.raw)}">
+          <div style="display:flex;gap:6px;align-items:center"><input class="ib-in" data-cat="${i}" list="dl-cat" value="${esc(it.cat)}" style="flex:1"><span class="tag ${L[1]}" title="De onde veio a categoria">${L[0]}</span></div></div>
+        <div class="ib-val"><b>${brl(it.v)}</b>${it.n>1?`<div class="hint">total ${brl(it.v*it.n)}</div>`:''}</div>${info}</div>`;}).join(''):'<div class="empty">Nada aqui.</div>';
+    const rev=sel.filter(it=>it.cat==='Outros').length,par=sel.filter(it=>it.p>1).length;
+    q('ib-note').innerHTML=[auto()?`Mês de pagamento calculado pelo fechamento do ${esc(card)} (dia ${ccfg[card].fec}).`:`O ${esc(card)} não tem fechamento cadastrado: todos entram na fatura do mês escolhido acima.`,
+      par?`${par} compra${par>1?'s':''} parcelada${par>1?'s':''} começando depois da 1ª parcela: entram só as parcelas que faltam.`:'',
+      rev?`<span class="up">${rev} selecionado${rev>1?'s':''} ainda como “Outros”.</span>`:''].filter(Boolean).join(' ');
+    q('ib-ok').textContent=sel.length?`Importar ${sel.length} (${brl(tot)})`:'Nada selecionado';q('ib-ok').disabled=!sel.length;
+    const l=q('ib-l');
+    l.querySelectorAll('[data-on]').forEach(c=>c.onchange=()=>{const it=items[+c.dataset.on];it.on=c.checked;it.touched=true;draw();});
+    l.querySelectorAll('[data-desc]').forEach(c=>c.oninput=()=>{items[+c.dataset.desc].desc=c.value;});
+    l.querySelectorAll('[data-cat]').forEach(c=>c.onchange=()=>{const it=items[+c.dataset.cat],nv=normCat(c.value)||'Outros';
+      /* aplica a mesma categoria aos outros itens do mesmo estabelecimento que ainda não foram revisados */
+      const k=flat(it.desc);it.cat=nv;it.src='h';items.forEach(o=>{if(o!==it&&o.src!=='h'&&flat(o.desc)===k){o.cat=nv;o.src='h';}});draw();});
+    q('ib-tabs').querySelectorAll('[data-vw]').forEach(b=>b.onclick=()=>{view=b.dataset.vw;draw();});
+  };
+  const recard=()=>{card=(q('ib-card').value||'').trim().toUpperCase()||'ITAU';matchBank(items,card);draw();};
+  q('ib-card').onchange=recard;q('ib-m').onchange=draw;
+  document.querySelector('#modal [data-x]').onclick=closeModal;
+  q('ib-ok').onclick=()=>{
+    const sel=items.filter(it=>it.on);if(!sel.length)return;
+    const list=[];
+    sel.forEach(it=>{const g=uuid(),tot=it.n>1?r2(it.v*it.n):it.v,desc=String(it.desc||it.raw).replace(/\s+/g,' ').trim()||it.raw;
+      for(let j=it.p;j<=it.n;j++){const m=monthOf(it,j);list.push({d:it.d,desc,cat:normCat(it.cat)||'Outros',tot,card,n:it.n,p:j,v:it.v,m,s:stOf(m),g});}});
+    closeModal();
+    insRows(list,`${sel.length} lançamento${sel.length>1?'s':''} importado${sel.length>1?'s':''} do banco`+(list.length>sel.length?` (${list.length} parcelas)`:''));
+  };
+  matchBank(items,card);draw();
 }
 
 /* ---------- modais ---------- */
