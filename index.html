@@ -273,7 +273,10 @@ const normCat=c=>{c=String(c??'').replace(/\s+/g,' ').trim();return CATFIX[c.toL
 /* ---------- estado ---------- */
 let sb=null, USER=null, rows=[], budgets={}, lims={}, ccfg={}, limOk=true, proj=[], projOk=true, mei=[], meiCfg={ini:null,al:80,lim:{}}, meiOk=true, prefs={}, prefsOk=true, loaded=false;
 const cats=()=>uniq(rows.map(r=>r.cat)).sort((a,b)=>a.localeCompare(b,'pt-BR'));
-const cards=()=>uniq(rows.map(r=>r.card)).sort();
+const cardReg=()=>Object.assign({extras:[],ocultos:[]},prefs.cartoes||{});
+const cards=()=>uniq([...rows.map(r=>r.card),...cardReg().extras,...Object.keys(lims),...Object.keys(ccfg)]).filter(Boolean).sort();
+const isHidden=c=>cardReg().ocultos.includes(c);
+const activeCards=()=>cards().filter(c=>!isHidden(c));
 const months=()=>uniq(rows.map(r=>r.m)).sort();
 
 function fromDb(x){return {id:x.id,d:String(x.data_compra).slice(0,10),desc:x.descricao,cat:x.categoria,tot:+x.valor_total,card:x.cartao,n:x.num_parcelas,p:x.parcela_atual,v:+x.valor_parcela,m:String(x.mes_pagamento).slice(0,7),s:DBST[x.status]||'A',g:x.grupo};}
@@ -456,7 +459,7 @@ function render(){
   if(!document.getElementById('view'))return;
   document.querySelectorAll('.nav a').forEach(a=>a.classList.toggle('on',a.dataset.tab===UI.tab));
   document.getElementById('dl-cat').innerHTML=cats().map(c=>`<option value="${esc(c)}">`).join('');
-  document.getElementById('dl-card').innerHTML=cards().map(c=>`<option value="${esc(c)}">`).join('');
+  document.getElementById('dl-card').innerHTML=activeCards().map(c=>`<option value="${esc(c)}">`).join('');
   killCharts();
   if(!rows.length&&UI.tab!=='dados'&&UI.tab!=='mei'){vVazio();renderSave();return;}
   ({painel:vPainel,lancamentos:vLanc,faturas:vFat,cartoes:vCart,parcelas:vParc,projecao:vProj,orcamento:vOrc,mei:vMei,dados:vDados})[UI.tab]();
@@ -763,12 +766,12 @@ function vCart(){
   if(!limOk){v.innerHTML=header('Limites dos cartões')+`<div class="card"><h3>Falta criar a tabela de limites</h3><p class="hint" style="margin-top:0">Rode o <b>schema.sql</b> atualizado no SQL Editor do Supabase e recarregue a página.</p></div>`;bindHeader(v);return;}
   const A={};rows.forEach(r=>{if(r.s==='P')return;const o=A[r.card]||(A[r.card]={tot:0,now:0,fut:0,n:0,late:0});o.tot+=r.v;o.n++;if(r.m>CUR)o.fut+=r.v;else o.now+=r.v;if(r.s==='T')o.late+=r.v;});
   const z={tot:0,now:0,fut:0,n:0,late:0};
-  const withL=Object.keys(lims).sort((a,b)=>((A[b]||z).tot/lims[b])-((A[a]||z).tot/lims[a]));
-  const rest=uniq([...cards(),...Object.keys(A)]).filter(c=>!lims[c]).sort((a,b)=>((A[b]||z).tot-(A[a]||z).tot)||a.localeCompare(b));
+  const withL=Object.keys(lims).filter(c=>!isHidden(c)).sort((a,b)=>((A[b]||z).tot/lims[b])-((A[a]||z).tot/lims[a]));
+  const rest=uniq([...cards(),...Object.keys(A)]).filter(c=>!lims[c]&&!isHidden(c)).sort((a,b)=>((A[b]||z).tot-(A[a]||z).tot)||a.localeCompare(b));
   const tL=sum(withL,c=>lims[c]),tU=sum(withL,c=>(A[c]||z).tot),tD=tL-tU;
   const alert=withL.filter(c=>(A[c]||z).tot/lims[c]>=.8);
   const line=c=>{const a=A[c]||z,L=+lims[c]||0,p=L?a.tot/L*100:0,d=L-a.tot;const cls=!L?'':p>100?'over':p>=80?'warn':'ok';
-    return `<div class="brow cw"><div><button class="lnk n" data-goc="${esc(c)}" title="Ver lançamentos em aberto deste cartão" style="border:0;background:none;padding:0;cursor:pointer;font:inherit;font-weight:500;text-align:left">${esc(c)}</button>${L?`<div class="st ${cls}">${p>100?'✕ estourou '+brl(-d):Math.round(p)+'% usado'}</div>`:'<div class="small">sem limite</div>'}<button class="lnk small" data-cfg="${esc(c)}" style="border:0;background:none;padding:0;cursor:pointer;font-size:12px;color:var(--accent);text-align:left">${ccfg[c]?`fecha dia ${ccfg[c].fec||'?'} · vence dia ${ccfg[c].ven||'?'}`:'definir fechamento e vencimento'}</button></div>
+    return `<div class="brow cw"><div><button class="lnk n" data-goc="${esc(c)}" title="Ver lançamentos em aberto deste cartão" style="border:0;background:none;padding:0;cursor:pointer;font:inherit;font-weight:500;text-align:left">${esc(c)}</button>${L?`<div class="st ${cls}">${p>100?'✕ estourou '+brl(-d):Math.round(p)+'% usado'}</div>`:'<div class="small">sem limite</div>'}<button class="lnk small" data-cfg="${esc(c)}" style="border:0;background:none;padding:0;cursor:pointer;font-size:12px;color:var(--accent);text-align:left;display:block">${ccfg[c]?`fecha dia ${ccfg[c].fec||'?'} · vence dia ${ccfg[c].ven||'?'}`:'definir fechamento e vencimento'}</button><button class="lnk small" data-delc="${esc(c)}" style="border:0;background:none;padding:0;cursor:pointer;font-size:12px;color:var(--muted);text-align:left;margin-top:2px;display:block">excluir cartão</button></div>
     <div class="barcell">${L?`<div class="bar ${cls}"><div style="width:${Math.min(100,p)}%"></div></div>`:''}<div class="small" style="margin-top:3px">${a.n?`fatura atual ${brl(a.now)}${a.fut?' · próximas '+brl(a.fut):''}${a.late?' · <span class="up">atrasado '+brl(a.late)+'</span>':''}`:'nada em aberto'}</div></div>
     <div style="text-align:right"><b>${brl(a.tot)}</b><div class="small">${L?`<span class="${d<0?'up':'down'}">disponível ${d<0?'−':''}${brl(Math.abs(d))}</span>`:'em aberto'}</div></div>
     <div><input inputmode="decimal" data-lim="${esc(c)}" value="${L?String(L).replace('.',','):''}" placeholder="limite"></div></div>`;};
@@ -780,13 +783,44 @@ function vCart(){
    <div class="card kpi"><div class="lbl">Limite disponível</div><div class="val ${tD<0?'up':''}">${tD<0?'−':''}${brl(Math.abs(tD))}</div><div class="sub">somando todos os cartões</div></div>
    <div class="card kpi"><div class="lbl">Cartões com 80%+ usado</div><div class="val ${alert.length?'up':''}">${alert.length}</div><div class="sub">${alert.slice(0,3).map(esc).join(', ')||'todos com folga'}</div></div>
   </div>
-  <div class="card" style="margin-top:14px"><h3>Cartões com limite</h3>${withL.length?head+withL.map(line).join(''):'<div class="empty" style="padding:16px">Nenhum limite definido ainda. Digite o limite total de um cartão na lista abaixo.</div>'}</div>
+  <div class="card" style="margin-top:14px"><h3>Cartões com limite <small style="opacity:1"><button class="btn sm pri" id="addc">+ Incluir cartão</button></small></h3>${withL.length?head+withL.map(line).join(''):'<div class="empty" style="padding:16px">Nenhum limite definido ainda. Digite o limite total de um cartão na lista abaixo.</div>'}</div>
   ${rest.length?`<div class="card" style="margin-top:14px"><h3>Sem limite definido <small>digite o limite total para começar a acompanhar</small></h3>${head+rest.map(line).join('')}</div>`:''}
-  <div class="hint" style="margin-top:10px">Consome o limite tudo o que está <b>Em aberto</b> ou <b>Atrasado</b> nos lançamentos, inclusive as parcelas futuras, como acontece no banco. Quando você marca uma fatura como paga, o valor volta para o disponível. Deixe o campo vazio para remover o limite.</div>`;
+  <div class="hint" style="margin-top:10px">Consome o limite tudo o que está <b>Em aberto</b> ou <b>Atrasado</b> nos lançamentos, inclusive as parcelas futuras, como acontece no banco. Quando você marca uma fatura como paga, o valor volta para o disponível. Deixe o campo vazio para remover o limite.</div>
+  ${cardReg().ocultos.length?`<div class="card" style="margin-top:14px"><h3>Cartões excluídos <small>continuam no histórico de lançamentos</small></h3><div class="list-simple">${cardReg().ocultos.map(c=>`<div class="r"><span class="grow">${esc(c)}</span><span class="hint">${rows.filter(r=>r.card===c).length} lançamentos</span><button class="btn sm" data-showc="${esc(c)}">Restaurar</button></div>`).join('')}</div></div>`:''}`;
   bindHeader(v);
   v.querySelectorAll('[data-lim]').forEach(i=>i.onchange=()=>setLimit(i.dataset.lim,r2(pv(i.value))));
   v.querySelectorAll('[data-cfg]').forEach(b=>b.onclick=()=>openCardCfg(b.dataset.cfg));
+  v.querySelectorAll('[data-delc]').forEach(b=>b.onclick=()=>delCard(b.dataset.delc));
+  v.querySelectorAll('[data-showc]').forEach(b=>b.onclick=()=>{const g=cardReg();g.ocultos=g.ocultos.filter(x=>x!==b.dataset.showc);prefs.cartoes=g;render();savePrefs('Cartão '+b.dataset.showc+' restaurado');});
+  document.getElementById('addc').onclick=openAddCard;
   v.querySelectorAll('[data-goc]').forEach(b=>b.onclick=()=>{UI.f={q:'',m:'',cat:'',card:b.dataset.goc,s:''};UI.limit=150;UI.sel.clear();UI.sort={k:'m',dir:1};saveUI();go('lancamentos');});
+}
+function openAddCard(){
+  modal(`<h2>Incluir cartão</h2><form class="form" id="fac">
+   <div class="fld full"><label>Nome do cartão</label><input id="ac-n" required placeholder="Ex.: ITAU VIRTUAL" autocomplete="off"></div>
+   <div class="fld full"><label>Limite total (R$)</label><input id="ac-l" inputmode="decimal" placeholder="vazio = sem limite"></div>
+   <div class="fld"><label>Dia do fechamento</label><input id="ac-f" type="number" min="1" max="31"></div>
+   <div class="fld"><label>Dia do vencimento</label><input id="ac-v" type="number" min="1" max="31"></div>
+   <div class="fld full hint" id="ac-h">Fechamento e vencimento são opcionais, mas com eles o sistema calcula sozinho o mês de pagamento de cada compra.</div>
+   <div class="actions full" style="grid-column:1/-1"><button type="button" class="btn" data-x>Cancelar</button><button class="btn pri" type="submit">Incluir</button></div></form>`);
+  const q=id=>document.getElementById(id);const dd=x=>{const n=+x;return n>=1&&n<=31?Math.round(n):null;};
+  document.querySelector('#modal [data-x]').onclick=closeModal;
+  q('fac').onsubmit=e=>{e.preventDefault();const c=q('ac-n').value.replace(/\s+/g,' ').trim().toUpperCase();if(!c)return;
+    const f=dd(q('ac-f').value),v=dd(q('ac-v').value),L=r2(pv(q('ac-l').value));
+    if((f&&!v)||(!f&&v)){q('ac-h').innerHTML='<span class="up">Preencha os dois dias (ou deixe os dois vazios).</span>';return;}
+    if(cards().includes(c)&&!isHidden(c)){q('ac-h').innerHTML='<span class="up">Já existe um cartão com esse nome.</span>';return;}
+    const g=cardReg();g.ocultos=g.ocultos.filter(x=>x!==c);if(!g.extras.includes(c))g.extras.push(c);prefs.cartoes=g;
+    closeModal();savePrefs();
+    if(L>0||f)saveCard(c,{lim:L,fec:f,ven:v},'Cartão '+c+' incluído');else{render();toast('Cartão '+c+' incluído');}};
+}
+function delCard(c){
+  const all=rows.filter(r=>r.card===c),open=all.filter(r=>r.s!=='P'),vo=sum(open,r=>r.v);
+  const txt=all.length?`${all.length} lançamentos continuam no histórico, nas Faturas e nos relatórios — o cartão só sai desta aba e das sugestões ao lançar despesas. O limite, o fechamento e o vencimento dele serão apagados.${open.length?` Atenção: ainda há ${brl(vo)} em aberto nele (${open.length} parcelas).`:''} Dá para restaurar depois no fim desta página.`
+    :'O cartão não tem lançamentos e será removido por completo, junto com limite, fechamento e vencimento.';
+  confirmBox('Excluir o cartão '+c+'?',txt,'Excluir',()=>{
+    const g=cardReg();g.extras=g.extras.filter(x=>x!==c);if(all.length&&!g.ocultos.includes(c))g.ocultos.push(c);if(!all.length)g.ocultos=g.ocultos.filter(x=>x!==c);prefs.cartoes=g;
+    savePrefs();
+    if(lims[c]!=null||ccfg[c])saveCard(c,{lim:0,fec:null,ven:null},'Cartão '+c+' excluído');else{render();toast('Cartão '+c+' excluído');}});
 }
 function openCardCfg(c){
   const k=ccfg[c]||{},L=lims[c]||0;
