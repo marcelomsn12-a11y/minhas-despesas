@@ -352,7 +352,7 @@ function limLeft(card,extra){card=String(card||'').trim().toUpperCase();const L=
   return L-sum(rows.filter(r=>r.card===card&&r.s!=='P'),r=>r.v)-(extra||0);}
 
 /* ---------- UI state ---------- */
-let UI={mei:{year:now.getFullYear()},tab:'painel',month:CUR,pj:{start:'',n:12,z:true},per:{mode:'mes',year:now.getFullYear(),from:'',to:''},f:{q:'',m:'',cat:'',card:'',s:''},sort:{k:'d',dir:-1},limit:150,sel:new Set()};
+let UI={mei:{year:now.getFullYear()},tab:'painel',month:CUR,pj:{start:'',n:12,z:true,h:true},per:{mode:'mes',year:now.getFullYear(),from:'',to:''},f:{q:'',m:'',cat:'',card:'',s:''},sort:{k:'d',dir:-1},limit:150,sel:new Set()};
 try{const u=JSON.parse(sessionStorage.getItem('md-ui')||'null');if(u){UI.tab=u.tab||UI.tab;UI.month=u.month||UI.month;UI.f=Object.assign(UI.f,u.f||{});UI.sort=u.sort||UI.sort;if(u.per)UI.per=Object.assign(UI.per,u.per);if(u.pj)UI.pj=Object.assign(UI.pj,u.pj);}}catch(e){}
 function saveUI(){try{sessionStorage.setItem('md-ui',JSON.stringify({tab:UI.tab,month:UI.month,per:UI.per,pj:UI.pj,f:UI.f,sort:UI.sort}))}catch(e){}}
 const TABS=[
@@ -856,7 +856,7 @@ function vProj(){
   const MS=projMonths(),first=MS[0],last=MS[MS.length-1];
   const Z=P.z!==false;
   const rec=groupProj('R',Z),prev=groupProj('D',Z);
-  const lm={};rows.forEach(r=>{if(r.m>=first&&r.m<=last){const o=lm[r.card]||(lm[r.card]={desc:r.card,vals:{},raw:{}});o.raw[r.m]=(o.raw[r.m]||0)+r.v;o.vals[r.m]=(o.vals[r.m]||0)+((Z&&r.s==='P')?0:r.v);}});
+  const lm={};rows.forEach(r=>{if(r.m>=first&&r.m<=last){const o=lm[r.card]||(lm[r.card]={desc:r.card,vals:{},raw:{},op:{}});o.raw[r.m]=(o.raw[r.m]||0)+r.v;if(r.s!=='P')o.op[r.m]=(o.op[r.m]||0)+r.v;o.vals[r.m]=(o.vals[r.m]||0)+((Z&&r.s==='P')?0:r.v);}});
   const lanc=Object.values(lm).sort((a,b)=>sum(Object.values(b.raw),x=>x)-sum(Object.values(a.raw),x=>x));
   const zR=sum(rec,g=>sum(MS,m=>g.raw[m]||0)-sum(MS,m=>g.vals[m]||0));
   const zD=sum(lanc,g=>sum(MS,m=>g.raw[m]||0)-sum(MS,m=>g.vals[m]||0))+sum(prev,g=>sum(MS,m=>g.raw[m]||0)-sum(MS,m=>g.vals[m]||0));
@@ -864,19 +864,23 @@ function vProj(){
   const tR=MS.map(m=>col(rec,m)),tL=MS.map(m=>col(lanc,m)),tP=MS.map(m=>col(prev,m));
   const tD=MS.map((m,i)=>tL[i]+tP[i]),sal=MS.map((m,i)=>tR[i]-tD[i]);
   let acc=0;const ac=sal.map(x=>acc+=x);
-  PV={rec,prev,lanc,MS,tR,tL,tP,tD,sal,ac};
+  const H=P.h!==false;
+  const quit=m=>{let any=false,open=false;rec.concat(prev).forEach(g=>{if(g.raw[m]){any=true;if(!g.pg[m])open=true;}});lanc.forEach(g=>{if(g.raw[m]){any=true;if(Math.abs(g.op[m]||0)>0.004)open=true;}});return any&&!open;};
+  const QM=H?MS.filter(quit):[];const VI=MS.map((m,i)=>i).filter(i=>!QM.includes(MS[i]));const VM=VI.map(i=>MS[i]);
+  PV={rec,prev,lanc,MS,tR,tL,tP,tD,sal,ac,VI,VM};
   const sR=sum(tR,x=>x),sD=sum(tD,x=>x),sS=sR-sD;
   const neg=MS.filter((m,i)=>sal[i]<0);
   const sgn=x=>`<span class="${x<0?'up':'down'}">${x<0?'−':''}${brl(Math.abs(x))}</span>`;
   const head=`<div class="pjctl"><div class="monthpick"><button data-ps="-1" aria-label="Mês anterior">‹</button><span style="min-width:128px">${mLbl(first)} a ${mLbl(last)}</span><button data-ps="1" aria-label="Próximo mês">›</button><button data-ps="0" style="font-size:12px">Hoje</button></div>
    <select id="pj-n" aria-label="Quantidade de meses">${[6,12,18,24,36].map(n=>`<option value="${n}" ${P.n===n?'selected':''}>${n} meses</option>`).join('')}</select>
    <label class="zsw" title="Quando ligado, despesas com status Pago e itens marcados como recebidos/pagos saem das somas (ficam riscados com ✓)"><input type="checkbox" id="pj-z" ${Z?'checked':''}> Zerar pagos/recebidos</label>
+   <label class="zsw" title="Esconde do quadro e do gráfico os meses em que todas as receitas foram recebidas e todas as despesas foram pagas"><input type="checkbox" id="pj-h" ${H?'checked':''}> Ocultar meses quitados</label>
    <button class="btn" id="pj-ar">+ Receita</button><button class="btn" id="pj-ad">+ Despesa prevista</button></div>`;
   const cl=(m)=>m===CUR?'cm ':'';
   const num=x=>x?numf(x):'<span class="muted">–</span>';
-  const erow=(arr,tp)=>arr.map((g,gi)=>`<tr><td><button class="lnk" data-eit="${tp}|${gi}" title="Editar ou excluir este item">${g.dia?`<span class="dia">${g.dia}</span>`:''}${esc(g.desc)}</button></td>${MS.map(m=>{const rw=g.raw[m]||0,z0=Z&&g.pg[m]&&rw,ob=g.obs[m];return `<td class="${cl(m)}ed${ob?' hasobs':''}" data-ed="${tp}|${gi}|${m}" title="${ob?'Obs.: '+esc(ob)+'&#10;':''}${z0?(tp==='R'?'Recebido':'Pago')+' — zerado nas somas. ':''}Clique para editar ${esc(mLbl(m))}">${z0?`<span class="pg">✓ <s>${numf(rw)}</s></span>`:num(g.vals[m]||0)}</td>`}).join('')}</tr>`).join('');
-  const lrow=lanc.map((g,gi)=>`<tr><td title="Vem dos seus lançamentos">${esc(g.desc)}</td>${MS.map(m=>{const x=g.vals[m]||0,rw=g.raw[m]||0;return `<td class="${cl(m)}${rw?'lc':''}" ${rw?`data-lc="${gi}|${m}" title="${x<rw-0.004?(x?'Parte já paga (zerada). ':'Tudo pago — zerado. ')+'Total da fatura: '+brl(rw)+'. ':''}Ver a fatura"`:''}>${rw&&!x?`<span class="pg">✓ <s>${numf(rw)}</s></span>`:num(x)}</td>`}).join('')}</tr>`).join('');
-  const trow=(label,arr,cls)=>`<tr class="tot"><td>${label}</td>${arr.map((x,i)=>`<td class="${cl(MS[i])}${cls?(x<0?'neg':'pos'):''}">${numf(x)}</td>`).join('')}</tr>`;
+  const erow=(arr,tp)=>arr.map((g,gi)=>`<tr><td><button class="lnk" data-eit="${tp}|${gi}" title="Editar ou excluir este item">${g.dia?`<span class="dia">${g.dia}</span>`:''}${esc(g.desc)}</button></td>${VM.map(m=>{const rw=g.raw[m]||0,z0=Z&&g.pg[m]&&rw,ob=g.obs[m];return `<td class="${cl(m)}ed${ob?' hasobs':''}" data-ed="${tp}|${gi}|${m}" title="${ob?'Obs.: '+esc(ob)+'&#10;':''}${z0?(tp==='R'?'Recebido':'Pago')+' — zerado nas somas. ':''}Clique para editar ${esc(mLbl(m))}">${z0?`<span class="pg">✓ <s>${numf(rw)}</s></span>`:num(g.vals[m]||0)}</td>`}).join('')}</tr>`).join('');
+  const lrow=lanc.map((g,gi)=>`<tr><td title="Vem dos seus lançamentos">${esc(g.desc)}</td>${VM.map(m=>{const x=g.vals[m]||0,rw=g.raw[m]||0;return `<td class="${cl(m)}${rw?'lc':''}" ${rw?`data-lc="${gi}|${m}" title="${x<rw-0.004?(x?'Parte já paga (zerada). ':'Tudo pago — zerado. ')+'Total da fatura: '+brl(rw)+'. ':''}Ver a fatura"`:''}>${rw&&!x?`<span class="pg">✓ <s>${numf(rw)}</s></span>`:num(x)}</td>`}).join('')}</tr>`).join('');
+  const trow=(label,arr,cls)=>`<tr class="tot"><td>${label}</td>${VI.map(i=>{const x=arr[i];return `<td class="${cl(MS[i])}${cls?(x<0?'neg':'pos'):''}">${numf(x)}</td>`}).join('')}</tr>`;
   v.innerHTML=ctrl(head)+`
   <div class="grid kpis">
    <div class="card kpi"><div class="lbl">Receitas previstas</div><div class="val">${brl(sR)}</div><div class="sub">${mLbl(first)} a ${mLbl(last)} · ${MS.length} meses${Z&&zR?' · '+brl(zR)+' já recebido (zerado)':''}</div></div>
@@ -888,16 +892,16 @@ function vProj(){
   <div class="card" style="margin-top:14px"><h3>Receitas x despesas x saldo por mês</h3>
    <div class="legend"><span><i style="background:var(--accent)"></i>Receitas</span><span><i style="background:var(--alt)"></i>Despesas</span><span><i style="background:var(--text);height:3px;vertical-align:3px"></i>Saldo do mês</span></div>
    <div class="chartbox"><canvas id="cProj"></canvas></div></div>
-  <div class="card" style="margin-top:14px"><h3>Quadro mensal <small><button class="btn sm" id="pj-x">Exportar .xlsx</button></small></h3>
-   <div style="overflow:auto;max-height:calc(100vh - 160px)"><table class="fat proj"><thead><tr><th>Item</th>${MS.map(m=>`<th class="${cl(m)}">${mLbl(m)}</th>`).join('')}</tr></thead><tbody>
-    <tr class="sec"><td colspan="${MS.length+1}">RECEITAS</td></tr>
-    ${erow(rec,'R')||`<tr><td class="muted" colspan="${MS.length+1}" style="text-align:left">Nenhuma receita cadastrada</td></tr>`}
+  <div class="card" style="margin-top:14px"><h3>Quadro mensal${QM.length?` <span class="hint" style="font-weight:400">· ${QM.length} ${QM.length===1?'mês quitado oculto':'meses quitados ocultos'} (${QM.map(mLbl).join(', ')})</span>`:''} <small><button class="btn sm" id="pj-x">Exportar .xlsx</button></small></h3>
+   <div style="overflow:auto;max-height:calc(100vh - 160px)"><table class="fat proj"><thead><tr><th>Item</th>${VM.map(m=>`<th class="${cl(m)}">${mLbl(m)}</th>`).join('')}</tr></thead><tbody>
+    <tr class="sec"><td colspan="${VM.length+1}">RECEITAS</td></tr>
+    ${erow(rec,'R')||`<tr><td class="muted" colspan="${VM.length+1}" style="text-align:left">Nenhuma receita cadastrada</td></tr>`}
     ${trow('TOTAL (R)',tR)}
-    <tr class="sec"><td colspan="${MS.length+1}">DESPESAS</td></tr>
-    <tr class="sub"><td colspan="${MS.length+1}">Lançadas no sistema (por cartão) — clique para ver a fatura</td></tr>
-    ${lrow||`<tr><td class="muted" colspan="${MS.length+1}" style="text-align:left">Nada lançado neste período</td></tr>`}
-    <tr class="sub"><td colspan="${MS.length+1}">Previstas (você informa) — clique na célula para editar</td></tr>
-    ${erow(prev,'D')||`<tr><td class="muted" colspan="${MS.length+1}" style="text-align:left">Nenhuma despesa prevista</td></tr>`}
+    <tr class="sec"><td colspan="${VM.length+1}">DESPESAS</td></tr>
+    <tr class="sub"><td colspan="${VM.length+1}">Lançadas no sistema (por cartão) — clique para ver a fatura</td></tr>
+    ${lrow||`<tr><td class="muted" colspan="${VM.length+1}" style="text-align:left">Nada lançado neste período</td></tr>`}
+    <tr class="sub"><td colspan="${VM.length+1}">Previstas (você informa) — clique na célula para editar</td></tr>
+    ${erow(prev,'D')||`<tr><td class="muted" colspan="${VM.length+1}" style="text-align:left">Nenhuma despesa prevista</td></tr>`}
     ${trow('TOTAL (D)',tD)}
     ${trow('SALDO (R − D)',sal,1)}
     ${trow('ACUMULADO',ac,1)}
@@ -906,6 +910,7 @@ function vProj(){
   // controles
   v.querySelectorAll('[data-ps]').forEach(b=>b.onclick=()=>{const k=+b.dataset.ps;P.start=k?addM(first,k):CUR;render();saveUI();});
   document.getElementById('pj-z').onchange=e=>{P.z=e.target.checked;render();saveUI();};
+  document.getElementById('pj-h').onchange=e=>{P.h=e.target.checked;render();saveUI();};
   document.getElementById('pj-n').onchange=e=>{P.n=+e.target.value;render();saveUI();};
   document.getElementById('pj-ar').onclick=()=>openProjNew('R');
   document.getElementById('pj-ad').onclick=()=>openProjNew('D');
@@ -915,11 +920,11 @@ function vProj(){
   v.querySelectorAll('[data-lc]').forEach(c=>c.onclick=()=>{const [gi,m]=c.dataset.lc.split('|');openFatura(m,PV.lanc[+gi].desc);});
   if(typeof Chart!=='undefined'){
     const o=baseOpts();o.interaction={mode:'index',intersect:false};
-    o.plugins.tooltip.callbacks={title:c=>mLong(MS[c[0].dataIndex]),label:c=>c.dataset.label+': '+brl(c.parsed.y)};
-    charts.push(new Chart(document.getElementById('cProj'),{type:'bar',data:{labels:MS.map(mLbl),datasets:[
-      {type:'bar',label:'Receitas',data:tR,backgroundColor:css('--accent'),borderRadius:4,borderSkipped:'start',maxBarThickness:20},
-      {type:'bar',label:'Despesas',data:tD,backgroundColor:css('--alt'),borderRadius:4,borderSkipped:'start',maxBarThickness:20},
-      {type:'line',label:'Saldo do mês',data:sal,borderColor:css('--text'),backgroundColor:css('--text'),borderWidth:2,pointRadius:3,tension:0}]},options:o}));
+    o.plugins.tooltip.callbacks={title:c=>mLong(VM[c[0].dataIndex]),label:c=>c.dataset.label+': '+brl(c.parsed.y)};
+    charts.push(new Chart(document.getElementById('cProj'),{type:'bar',data:{labels:VM.map(mLbl),datasets:[
+      {type:'bar',label:'Receitas',data:VI.map(i=>tR[i]),backgroundColor:css('--accent'),borderRadius:4,borderSkipped:'start',maxBarThickness:20},
+      {type:'bar',label:'Despesas',data:VI.map(i=>tD[i]),backgroundColor:css('--alt'),borderRadius:4,borderSkipped:'start',maxBarThickness:20},
+      {type:'line',label:'Saldo do mês',data:VI.map(i=>sal[i]),borderColor:css('--text'),backgroundColor:css('--text'),borderWidth:2,pointRadius:3,tension:0}]},options:o}));
   }
 }
 /* grava itens da projeção (otimista) */
@@ -990,7 +995,7 @@ function openProjItem(tp,gi){
 }
 function exportProj(){
   if(typeof XLSX==='undefined'){toast('Biblioteca de planilha não carregou.');return;}
-  const {MS,rec,prev,lanc,tR,tD,sal,ac}=PV;const L=g=>[(g.dia?g.dia+' · ':'')+g.desc,...MS.map(m=>g.vals[m]||0)];
+  const {rec,prev,lanc,VI}=PV,MS=PV.VM,pk=a=>VI.map(i=>a[i]),tR=pk(PV.tR),tD=pk(PV.tD),sal=pk(PV.sal),ac=pk(PV.ac);const L=g=>[(g.dia?g.dia+' · ':'')+g.desc,...MS.map(m=>g.vals[m]||0)];
   const aoa=[['PROJEÇÃO',...MS.map(mLbl)],['RECEITAS'],...rec.map(L),['TOTAL (R)',...tR],[],['DESPESAS'],['Lançadas no sistema (por cartão)'],...lanc.map(L),['Previstas'],...prev.map(L),['TOTAL (D)',...tD],[],['SALDO (R − D)',...sal],['ACUMULADO',...ac]];
   const ws=XLSX.utils.aoa_to_sheet(aoa);Object.keys(ws).forEach(k=>{if(k[0]!=='!'&&ws[k].t==='n')ws[k].z='#,##0.00';});
   const prev0=2+rec.length+4+lanc.length+1; // linha (0-based) da 1ª despesa prevista
