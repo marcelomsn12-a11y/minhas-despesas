@@ -172,6 +172,25 @@ tbody tr:hover{background:var(--surface-2)}
 .login-card{width:100%;max-width:380px;padding:26px}
 .login-card .brand{padding:0 0 18px}
 .login .fld input{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:10px 12px}
+/* ---------- fundo interativo do login ---------- */
+#bgfx{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;display:none}
+body.on-login #bgfx{display:block}
+body.on-login{background:#eef2f8}
+@media (prefers-color-scheme:dark){body.on-login{background:#0b0f17}}
+.login{position:relative;z-index:1}
+body.on-login .login-card{
+  background:color-mix(in srgb,var(--surface) 70%,transparent);
+  -webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);
+  border:1px solid color-mix(in srgb,#fff 45%,transparent);
+  box-shadow:0 24px 60px rgba(20,40,80,.18),0 2px 6px rgba(20,40,80,.08);
+  animation:cardIn .6s cubic-bezier(.2,.8,.2,1) both}
+@media (prefers-color-scheme:dark){body.on-login .login-card{border-color:rgba(255,255,255,.08);box-shadow:0 24px 60px rgba(0,0,0,.5)}}
+body.on-login .login .fld input{background:color-mix(in srgb,var(--surface) 85%,transparent);transition:border-color .2s,box-shadow .2s}
+body.on-login .login .fld input:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 22%,transparent)}
+body.on-login .login .btn.pri{transition:transform .15s,box-shadow .2s}
+body.on-login .login .btn.pri:hover{transform:translateY(-1px);box-shadow:0 8px 20px color-mix(in srgb,var(--accent) 40%,transparent)}
+@keyframes cardIn{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){body.on-login .login-card{animation:none}}
 .mobile-only{display:none}
 @media (max-width:900px){.mobile-only{display:block}}
 
@@ -1524,6 +1543,90 @@ function openEdit(id){
 
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>render());
 start();
+})();
+</script>
+<script>
+/* ---------- fundo interativo do login (partículas + aurora) ----------
+   Só roda enquanto a tela de login está aberta; para sozinho depois de entrar. */
+(function(){
+  const root=document.getElementById('root');
+  const cv=document.createElement('canvas');cv.id='bgfx';document.body.prepend(cv);
+  const ctx=cv.getContext('2d');
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+  const dark=matchMedia('(prefers-color-scheme: dark)');
+  const BLOBS=[[42,120,214],[34,184,207],[124,92,255]];
+  let W=0,H=0,pts=[],ripples=[],raf=0,running=false,t0=performance.now();
+  const mouse={x:0,y:0,on:false,sx:0,sy:0};
+
+  function resize(){
+    const dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;
+    cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+    const n=Math.round(Math.min(110,Math.max(35,W*H/15000)));
+    pts=Array.from({length:n},()=>{const a=Math.random()*Math.PI*2,s=.15+Math.random()*.3;
+      return {x:Math.random()*W,y:Math.random()*H,vx:Math.cos(a)*s,vy:Math.sin(a)*s,bx:Math.cos(a)*s,by:Math.sin(a)*s,r:.8+Math.random()*1.6};});
+    if(!running)draw(performance.now(),true);
+  }
+
+  function draw(now,still){
+    const t=(now-t0)/1000,dk=dark.matches;
+    mouse.sx+=((mouse.on?mouse.x:W/2)-mouse.sx)*.05;mouse.sy+=((mouse.on?mouse.y:H/2)-mouse.sy)*.05;
+    ctx.globalCompositeOperation='source-over';
+    ctx.fillStyle=dk?'#0b0f17':'#eef2f8';ctx.fillRect(0,0,W,H);
+    // aurora: 3 manchas de cor que flutuam e seguem levemente o cursor
+    ctx.globalCompositeOperation=dk?'lighter':'multiply';
+    BLOBS.forEach((c,i)=>{
+      const x=W*(.5+.32*Math.sin(t*(.07+i*.03)+i*2))+(mouse.sx-W/2)*.06*(i+1);
+      const y=H*(.5+.3*Math.cos(t*(.05+i*.025)+i))+(mouse.sy-H/2)*.06*(i+1);
+      const R=Math.max(W,H)*(.45+.08*i);
+      const g=ctx.createRadialGradient(x,y,0,x,y,R);
+      g.addColorStop(0,`rgba(${c},${dk?.32:.22})`);g.addColorStop(1,`rgba(${c},0)`);
+      ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+    });
+    ctx.globalCompositeOperation='source-over';
+    const lc=dk?'160,200,255':'42,100,190',LINK=Math.min(130,W/6),PULL=170;
+    // movimento
+    if(!still)for(const p of pts){
+      if(mouse.on){const dx=p.x-mouse.x,dy=p.y-mouse.y,d=Math.hypot(dx,dy)||1;
+        if(d<PULL){const f=(1-d/PULL)*.08;p.vx+=dx/d*f;p.vy+=dy/d*f;}}
+      for(const r of ripples){const dx=p.x-r.x,dy=p.y-r.y,d=Math.hypot(dx,dy)||1;
+        if(Math.abs(d-r.r)<28){const f=2.2*(1-r.r/r.max);p.vx+=dx/d*f;p.vy+=dy/d*f;}}
+      p.vx+=(p.bx-p.vx)*.02;p.vy+=(p.by-p.vy)*.02;
+      p.x+=p.vx;p.y+=p.vy;
+      if(p.x<-10)p.x=W+10;if(p.x>W+10)p.x=-10;if(p.y<-10)p.y=H+10;if(p.y>H+10)p.y=-10;
+    }
+    // linhas entre pontos próximos
+    ctx.lineWidth=1;
+    for(let i=0;i<pts.length;i++){const a=pts[i];
+      for(let j=i+1;j<pts.length;j++){const b=pts[j],d=Math.hypot(a.x-b.x,a.y-b.y);
+        if(d<LINK){ctx.strokeStyle=`rgba(${lc},${(1-d/LINK)*(dk?.35:.28)})`;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();}}
+      if(mouse.on){const d=Math.hypot(a.x-mouse.x,a.y-mouse.y);
+        if(d<PULL+40){ctx.strokeStyle=`rgba(${lc},${(1-d/(PULL+40))*.55})`;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(mouse.x,mouse.y);ctx.stroke();}}
+    }
+    // pontos
+    ctx.fillStyle=`rgba(${lc},${dk?.85:.7})`;
+    for(const p of pts){ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.fill();}
+    // ondas do clique/toque
+    ripples=ripples.filter(r=>(r.r+=6)<r.max);
+    for(const r of ripples){ctx.strokeStyle=`rgba(${lc},${.45*(1-r.r/r.max)})`;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(r.x,r.y,r.r,0,7);ctx.stroke();}
+  }
+
+  function loop(now){draw(now,false);raf=requestAnimationFrame(loop);}
+  function start(){if(running||reduce.matches||document.hidden){if(!running)draw(performance.now(),true);return;}running=true;raf=requestAnimationFrame(loop);}
+  function stop(){running=false;cancelAnimationFrame(raf);}
+
+  function sync(){const on=!!root.querySelector('.login');document.body.classList.toggle('on-login',on);
+    if(on){if(!W)resize();start();}else stop();}
+
+  addEventListener('resize',()=>{if(document.body.classList.contains('on-login'))resize();});
+  addEventListener('pointermove',e=>{mouse.x=e.clientX;mouse.y=e.clientY;mouse.on=true;});
+  addEventListener('pointerdown',e=>{mouse.x=e.clientX;mouse.y=e.clientY;mouse.on=true;
+    if(document.body.classList.contains('on-login')&&!e.target.closest('.login-card'))ripples.push({x:e.clientX,y:e.clientY,r:0,max:Math.max(W,H)*.45});});
+  addEventListener('pointerup',e=>{if(e.pointerType!=='mouse')mouse.on=false;});
+  document.addEventListener('mouseleave',()=>mouse.on=false);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else sync();});
+  dark.addEventListener?.('change',()=>{if(!running)draw(performance.now(),true);});
+  new MutationObserver(sync).observe(root,{childList:true});
+  sync();
 })();
 </script>
 </body>
